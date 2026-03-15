@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package ricart;
+
+option java_multiple_files = true;
+option java_package = "edu.pswk.ricart.grpc";
+option java_outer_classname = "NodeServiceProto";
+
+// Message representing a mutual exclusion request in the Ricart-Agrawala algorithm.
+message RequestMessage {
+  int64 timestamp = 1;
+  string nodeId = 2;
+}
+
+// Message representing a reply to a mutual exclusion request.
+message ReplyMessage {
+  string fromNodeId = 1;
+  bool granted = 2;
+}
+
+// Status of a node in the distributed system.
+enum NodeStatus {
+  RELEASED = 0;
+  WANTED = 1;
+  HELD = 2;
+  CRASHED = 3;
+}
+
+// Heartbeat message for monitoring node liveness and state.
+message HeartbeatMessage {
+  string nodeId = 1;
+  int64 timestamp = 2;
+  NodeStatus status = 3;
+}
+
+// Fault injection request used for simulation scenarios.
+message FaultRequest {
+  string nodeId = 1;
+  string faultType = 2;
+}
+
+// Fault injection response indicating whether the operation was applied.
+message FaultResponse {
+  string nodeId = 1;
+  bool applied = 2;
+  string description = 3;
+}
+
+// gRPC service exposing operations for the Ricart-Agrawala simulation nodes.
+service NodeService {
+  rpc SendRequest(RequestMessage) returns (ReplyMessage);
+  rpc SendHeartbeat(HeartbeatMessage) returns (HeartbeatMessage);
+  rpc InjectFault(FaultRequest) returns (FaultResponse);
+}
+
