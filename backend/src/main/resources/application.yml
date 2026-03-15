@@ -39,4 +39,5 @@ security:
     issuer: "ricart-agrawala-simulator"
     access-token-validity-seconds: 900
     refresh-token-validity-seconds: 604800
+    secret: "change-this-demo-secret-key-at-least-32-bytes-long"
 
