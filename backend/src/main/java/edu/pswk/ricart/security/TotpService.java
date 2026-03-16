@@ -2,6 +2,7 @@ package edu.pswk.ricart.security;
 
 import com.warrenstrange.googleauth.GoogleAuthenticator;
 import com.warrenstrange.googleauth.GoogleAuthenticatorKey;
+import org.springframework.stereotype.Service;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,7 @@ import java.util.Objects;
  * never written to application logs.
  * </p>
  */
+@Service
 public final class TotpService {
 
     private static final String OTPAUTH_SCHEME = "otpauth://totp/";
