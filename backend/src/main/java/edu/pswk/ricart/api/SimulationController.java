@@ -98,6 +98,26 @@ public class SimulationController {
     }
 
     /**
+     * Updates runtime simulation parameters. Currently supports setting the
+     * duration a node spends holding the critical section before releasing.
+     *
+     * @param request configuration values
+     * @return acknowledgement wrapper
+     */
+    @PostMapping("/simulation/config")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> configure(
+            @RequestBody final SimulationConfigRequest request,
+            @RequestParam(name = "requestId", required = false) final String requestId
+    ) {
+        orchestrator.configure(request.criticalSectionDurationMs());
+        final Map<String, Object> payload = Map.of(
+                "status", "configured",
+                "criticalSectionDurationMs", request.criticalSectionDurationMs()
+        );
+        return ResponseEntity.ok(ApiResponse.of(payload, requestIdOrFallback(requestId)));
+    }
+
+    /**
      * Resets the simulation state by stopping all activity and clearing
      * internal data structures.
      *
@@ -201,6 +221,14 @@ public class SimulationController {
          * @param latencyMs optional latency parameter
          */
         void injectFault(String nodeId, String faultType, Integer latencyMs);
+
+        /**
+         * Updates the duration a node holds the critical section before
+         * releasing it automatically.
+         *
+         * @param criticalSectionDurationMs new hold duration in milliseconds
+         */
+        void configure(long criticalSectionDurationMs);
     }
 
     /**
@@ -241,6 +269,14 @@ public class SimulationController {
      * @param latencyMs optional latency in milliseconds
      */
     public record FaultInjectionRequest(String nodeId, String faultType, Integer latencyMs) {
+    }
+
+    /**
+     * Request body for updating simulation configuration at runtime.
+     *
+     * @param criticalSectionDurationMs how long a node stays in HELD before releasing
+     */
+    public record SimulationConfigRequest(long criticalSectionDurationMs) {
     }
 }
 

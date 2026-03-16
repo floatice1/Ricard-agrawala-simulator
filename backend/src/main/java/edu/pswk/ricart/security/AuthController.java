@@ -1,13 +1,18 @@
 package edu.pswk.ricart.security;
 
+import edu.pswk.ricart.persistence.UserCredentials;
+import edu.pswk.ricart.persistence.UserCredentialsRepository;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * REST controller exposing authentication and multi-factor verification
@@ -21,16 +26,33 @@ public class AuthController {
 
     private final TotpService totpService;
     private final JwtService jwtService;
+    private final UserCredentialsRepository userCredentialsRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final TotpSecretCryptoService totpSecretCryptoService;
+
+    private static final String DEFAULT_ROLE = "USER";
 
     /**
      * Creates a new controller instance wiring together the security services.
      *
      * @param totpService TOTP helper service
      * @param jwtService  JWT helper service
+     * @param userCredentialsRepository credentials repository
+     * @param passwordEncoder password encoder
+     * @param totpSecretCryptoService AES crypto for TOTP secrets
      */
-    public AuthController(final TotpService totpService, final JwtService jwtService) {
+    public AuthController(
+            final TotpService totpService,
+            final JwtService jwtService,
+            final UserCredentialsRepository userCredentialsRepository,
+            final PasswordEncoder passwordEncoder,
+            final TotpSecretCryptoService totpSecretCryptoService
+    ) {
         this.totpService = Objects.requireNonNull(totpService, "totpService must not be null");
         this.jwtService = Objects.requireNonNull(jwtService, "jwtService must not be null");
+        this.userCredentialsRepository = Objects.requireNonNull(userCredentialsRepository, "userCredentialsRepository must not be null");
+        this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder must not be null");
+        this.totpSecretCryptoService = Objects.requireNonNull(totpSecretCryptoService, "totpSecretCryptoService must not be null");
     }
 
     /**
@@ -42,8 +64,29 @@ public class AuthController {
      */
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@RequestBody final RegisterRequest request) {
+        final String username = requireNonBlank(request.username(), "username");
+        final String password = requireNonBlank(request.password(), "password");
+
+        userCredentialsRepository.findByUsername(username).ifPresent(existing -> {
+            throw new IllegalArgumentException("Username already exists");
+        });
+
         final String secret = totpService.generateSecretKey();
-        final String qrCodeUrl = totpService.generateQrCodeUrl(secret, request.username());
+        final String encryptedSecret = totpSecretCryptoService.encrypt(secret);
+        final String passwordHash = passwordEncoder.encode(password);
+        final String role = (request.role() == null || request.role().isBlank()) ? DEFAULT_ROLE : request.role();
+
+        final UserCredentials entity = new UserCredentials(
+                UUID.randomUUID(),
+                username,
+                passwordHash,
+                encryptedSecret,
+                role,
+                Instant.now()
+        );
+        userCredentialsRepository.save(entity);
+
+        final String qrCodeUrl = totpService.generateQrCodeUrl(secret, username);
 
         final RegisterResponse response = new RegisterResponse(qrCodeUrl);
         return ResponseEntity.ok(response);
@@ -59,11 +102,20 @@ public class AuthController {
      * @return response indicating whether MFA is required
      */
     @PostMapping("/login")
-    public ResponseEntity<Map<String, Object>> login(@RequestBody final LoginRequest request) {
-        final Map<String, Object> payload = Map.of(
-                "requiresMfa", Boolean.TRUE
-        );
-        return ResponseEntity.ok(payload);
+    public ResponseEntity<LoginResponse> login(@RequestBody final LoginRequest request) {
+        final String username = requireNonBlank(request.username(), "username");
+        final String password = requireNonBlank(request.password(), "password");
+
+        final UserCredentials creds = userCredentialsRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid credentials"));
+
+        final boolean matches = passwordEncoder.matches(password, creds.getPasswordHash());
+        if (!matches) {
+            throw new IllegalArgumentException("Invalid credentials");
+        }
+
+        final String tempToken = jwtService.generateTempToken(creds.getUsername(), creds.getRole());
+        return ResponseEntity.ok(new LoginResponse(tempToken, true));
     }
 
     /**
@@ -77,11 +129,27 @@ public class AuthController {
      */
     @PostMapping("/verify-mfa")
     public ResponseEntity<MfaVerificationResponse> verifyMfa(@RequestBody final MfaVerificationRequest request) {
-        final String accessToken = jwtService.generateToken(request.userId());
-        final String refreshToken = jwtService.generateRefreshToken(request.userId());
+        final String tempToken = requireNonBlank(request.tempToken(), "tempToken");
+        final int totpCode = request.totpCode();
 
-        final MfaVerificationResponse response = new MfaVerificationResponse(accessToken, refreshToken);
-        return ResponseEntity.ok(response);
+        if (!jwtService.validateTempToken(tempToken)) {
+            throw new IllegalArgumentException("Invalid temp token");
+        }
+
+        final String username = jwtService.extractUserId(tempToken);
+        final UserCredentials creds = userCredentialsRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+        final String secret = totpSecretCryptoService.decrypt(creds.getTotpSecret());
+        final boolean ok = totpService.verifyCode(secret, totpCode);
+        if (!ok) {
+            throw new IllegalArgumentException("Invalid TOTP code");
+        }
+
+        final String accessToken = jwtService.generateAccessToken(creds.getUsername(), creds.getRole());
+        final String refreshToken = jwtService.generateRefreshToken(creds.getUsername(), creds.getRole());
+
+        return ResponseEntity.ok(new MfaVerificationResponse(creds.getUsername(), creds.getRole(), accessToken, refreshToken));
     }
 
     /**
@@ -97,14 +165,6 @@ public class AuthController {
         final String newAccessToken = jwtService.generateToken(userId);
         final Map<String, String> body = Map.of("accessToken", newAccessToken);
         return ResponseEntity.ok(body);
-    }
-
-    /**
-     * Request payload for registration.
-     *
-     * @param username chosen username
-     */
-    public record RegisterRequest(String username) {
     }
 
     /**
@@ -129,9 +189,8 @@ public class AuthController {
      *
      * @param tempToken temporary login token
      * @param totpCode  time-based one-time password provided by the user
-     * @param userId    logical user identifier
      */
-    public record MfaVerificationRequest(String tempToken, int totpCode, String userId) {
+    public record MfaVerificationRequest(String tempToken, int totpCode) {
     }
 
     /**
@@ -140,7 +199,33 @@ public class AuthController {
      * @param accessToken  short-lived access token
      * @param refreshToken long-lived refresh token
      */
-    public record MfaVerificationResponse(String accessToken, String refreshToken) {
+    public record MfaVerificationResponse(String userId, String role, String accessToken, String refreshToken) {
+    }
+
+    /**
+     * Response payload for the initial login step.
+     *
+     * @param tempToken    temporary login token
+     * @param requiresMfa  indicates that MFA must be completed
+     */
+    public record LoginResponse(String tempToken, boolean requiresMfa) {
+    }
+
+    /**
+     * Request payload for registration.
+     *
+     * @param username username
+     * @param password plaintext password
+     * @param role optional role string, defaults to USER
+     */
+    public record RegisterRequest(String username, String password, String role) {
+    }
+
+    private String requireNonBlank(final String value, final String fieldName) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(fieldName + " must not be blank");
+        }
+        return value;
     }
 
     /**

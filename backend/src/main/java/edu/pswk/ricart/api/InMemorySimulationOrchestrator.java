@@ -1,32 +1,85 @@
 package edu.pswk.ricart.api;
 
+import edu.pswk.ricart.algorithm.DirectNodeClient;
+import edu.pswk.ricart.algorithm.InMemoryNodeService;
+import edu.pswk.ricart.algorithm.RequestQueue;
+import edu.pswk.ricart.algorithm.RicartAgrawalaService;
+import edu.pswk.ricart.domain.LamportClock;
+import edu.pswk.ricart.domain.Node;
+import edu.pswk.ricart.domain.NodeState;
+import edu.pswk.ricart.websocket.SimulationWebSocketHandler;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 /**
- * Minimal in-memory implementation of {@link SimulationController.SimulationOrchestrator}
- * used to satisfy Spring dependency injection and allow the backend to start.
+ * In-memory implementation of {@link SimulationController.SimulationOrchestrator}.
  * <p>
- * The full orchestration of nodes, gRPC messaging and fault injection will be
- * implemented in subsequent iterations. For now this implementation keeps a
- * simple snapshot in memory and exposes no-op lifecycle operations.
+ * Manages the full simulation lifecycle including the Ricart-Agrawala critical
+ * section protocol. Because the gRPC transport layer is not yet wired up, each
+ * node's state is held in a {@link ConcurrentHashMap} and peer REQUEST/REPLY
+ * exchanges are simulated synchronously in a background thread. Every state
+ * transition is broadcast to frontend clients via {@link SimulationWebSocketHandler}.
+ * </p>
+ * <p>
+ * The WebSocket handler is injected with {@code @Lazy} to break the circular
+ * dependency that would otherwise arise because {@code WebSocketConfig} creates
+ * the handler bean using this orchestrator as a constructor argument.
  * </p>
  */
 @Service
 public final class InMemorySimulationOrchestrator implements SimulationController.SimulationOrchestrator {
 
-    private static final String DEFAULT_FAULT_TYPE = "NONE";
+    private static final String STATE_RELEASED = "RELEASED";
+    private static final String STATE_WANTED = "WANTED";
+    private static final String STATE_HELD = "HELD";
+    private static final String STATE_CRASHED = "CRASHED";
+
+    private static final String DEFAULT_HOST = "localhost";
+    private static final int BASE_PORT = 9001;
+    private static final long MIN_CS_DURATION_MS = 100L;
+    private static final long DEFAULT_REPLY_TIMEOUT_MS = 5_000L;
 
     private final AtomicReference<SimulationController.SimulationSnapshot> snapshotRef;
+    private final ConcurrentMap<String, SimulationController.NodeView> nodesMap;
+    private final AtomicLong lamportClock;
+    private final AtomicLong csDurationMs;
+    private final ExecutorService executor;
+    private final ConcurrentMap<String, RicartAgrawalaService> nodeServices;
+    private final ConcurrentMap<String, InMemoryNodeService> nodeEndpoints;
+    private final SimulationWebSocketHandler wsHandler;
 
     /**
-     * Creates a new orchestrator instance with an empty snapshot.
+     * Creates a new orchestrator instance with an empty initial state.
+     *
+     * @param wsHandler              WebSocket handler used to broadcast events
+     *                               (injected lazily to avoid a circular Spring bean dependency)
+     * @param csDurationMsFromConfig initial CS hold duration from {@code application.yml}
      */
-    public InMemorySimulationOrchestrator() {
+    public InMemorySimulationOrchestrator(
+            @Lazy final SimulationWebSocketHandler wsHandler,
+            @Value("${simulation.critical-section-duration-ms:5000}") final long csDurationMsFromConfig
+    ) {
+        this.wsHandler = Objects.requireNonNull(wsHandler, "wsHandler must not be null");
         this.snapshotRef = new AtomicReference<>(emptySnapshot());
+        this.nodesMap = new ConcurrentHashMap<>();
+        this.lamportClock = new AtomicLong(0);
+        this.csDurationMs = new AtomicLong(csDurationMsFromConfig);
+        this.executor = Executors.newCachedThreadPool();
+        this.nodeServices = new ConcurrentHashMap<>();
+        this.nodeEndpoints = new ConcurrentHashMap<>();
     }
 
     @Override
@@ -36,27 +89,176 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
 
     @Override
     public void startSimulation(final int nodeCount) {
-        snapshotRef.set(emptySnapshot());
+        if (nodeCount <= 0) {
+            throw new IllegalArgumentException("nodeCount must be positive, was: " + nodeCount);
+        }
+        nodesMap.clear();
+        lamportClock.set(0);
+        nodeServices.clear();
+        nodeEndpoints.clear();
+
+        // Create logical node descriptors
+        final List<Node> descriptors = IntStream.rangeClosed(1, nodeCount)
+                .mapToObj(i -> new Node(
+                        "node-" + i,
+                        DEFAULT_HOST,
+                        BASE_PORT + i - 1,
+                        new NodeState.Released("initially released")))
+                .toList();
+
+        // Pre-populate NodeView map for initial snapshot
+        for (Node d : descriptors) {
+            final SimulationController.NodeView view = new SimulationController.NodeView(
+                    d.nodeId(), d.host(), d.port(), STATE_RELEASED, 0L);
+            nodesMap.put(d.nodeId(), view);
+        }
+
+        // Create services and endpoints
+        for (Node self : descriptors) {
+            final List<Node> peers = descriptors.stream()
+                    .filter(n -> !n.nodeId().equals(self.nodeId()))
+                    .toList();
+
+            final DirectNodeClient client = new DirectNodeClient(self.nodeId(), nodeEndpoints, executor);
+
+            final RicartAgrawalaService service = new RicartAgrawalaService(
+                    self,
+                    peers,
+                    new LamportClock(),
+                    new RequestQueue(),
+                    client,
+                    wsHandler::broadcast,
+                    new OrchestratorFaultInjectionService(),
+                    DEFAULT_REPLY_TIMEOUT_MS,
+                    csDurationMs.get()
+            );
+
+            final InMemoryNodeService endpoint = new InMemoryNodeService(service);
+            nodeServices.put(self.nodeId(), service);
+            nodeEndpoints.put(self.nodeId(), endpoint);
+        }
+
+        final SimulationController.SimulationSnapshot snapshot = buildSnapshot();
+        snapshotRef.set(snapshot);
+        wsHandler.broadcastSnapshot(snapshot);
     }
 
+    /**
+     * Triggers the REQUEST phase of the Ricart-Agrawala algorithm for the
+     * given node. The sequence runs asynchronously so the HTTP thread returns
+     * immediately while the events stream via WebSocket:
+     * RELEASED → WANTED → (REQUEST/REPLY exchange) → HELD → RELEASED.
+     *
+     * @param nodeId identifier of the node that wants to enter the critical section
+     */
     @Override
     public void requestCriticalSection(final String nodeId) {
         Objects.requireNonNull(nodeId, "nodeId must not be null");
+        final RicartAgrawalaService service = nodeServices.get(nodeId);
+        if (service == null) {
+            return;
+        }
+        executor.submit(service::requestCriticalSection);
     }
 
     @Override
     public void reset() {
-        snapshotRef.set(emptySnapshot());
+        nodesMap.clear();
+        lamportClock.set(0);
+        nodeServices.clear();
+        nodeEndpoints.clear();
+        final SimulationController.SimulationSnapshot snapshot = emptySnapshot();
+        snapshotRef.set(snapshot);
+        wsHandler.broadcastSnapshot(snapshot);
+    }
+
+    /**
+     * Updates the critical section hold duration used by all subsequent
+     * {@link #requestCriticalSection(String)} calls. The change takes effect
+     * immediately for new requests; already-scheduled releases are unaffected.
+     *
+     * @param criticalSectionDurationMs new hold duration in milliseconds (minimum 100 ms)
+     */
+    @Override
+    public void configure(final long criticalSectionDurationMs) {
+        final long clamped = Math.max(criticalSectionDurationMs, MIN_CS_DURATION_MS);
+        csDurationMs.set(clamped);
+        nodeServices.values().forEach(s -> s.setCriticalSectionDurationMillis(clamped));
     }
 
     @Override
     public void injectFault(final String nodeId, final String faultType, final Integer latencyMs) {
         Objects.requireNonNull(nodeId, "nodeId must not be null");
         Objects.requireNonNull(faultType, "faultType must not be null");
+
+        final SimulationController.NodeView node = nodesMap.get(nodeId);
+        if (node == null) {
+            return;
+        }
+        final long ts = lamportClock.incrementAndGet();
+        final SimulationController.NodeView crashed =
+                new SimulationController.NodeView(node.id(), node.host(), node.port(), STATE_CRASHED, ts);
+        nodesMap.put(nodeId, crashed);
+        refreshSnapshot();
+        wsHandler.broadcast(faultEvent(nodeId, faultType));
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    private void refreshSnapshot() {
+        snapshotRef.set(buildSnapshot());
+    }
+
+    private SimulationController.SimulationSnapshot buildSnapshot() {
+        return new SimulationController.SimulationSnapshot(List.copyOf(nodesMap.values()), List.of());
     }
 
     private SimulationController.SimulationSnapshot emptySnapshot() {
-        return new SimulationController.SimulationSnapshot(List.of(), List.of(DEFAULT_FAULT_TYPE));
+        return new SimulationController.SimulationSnapshot(new ArrayList<>(), new ArrayList<>());
+    }
+
+    private String stateChangeEvent(final String nodeId, final String from, final String to, final long ts) {
+        return "{\"type\":\"STATE_CHANGE\",\"nodeId\":\"%s\",\"from\":\"%s\",\"to\":\"%s\",\"timestamp\":%d}"
+                .formatted(nodeId, from, to, ts);
+    }
+
+    private String messageSentEvent(final String from, final String to, final String msgType, final long ts) {
+        return "{\"type\":\"MESSAGE_SENT\",\"from\":\"%s\",\"to\":\"%s\",\"msgType\":\"%s\",\"lamportTs\":%d}"
+                .formatted(from, to, msgType, ts);
+    }
+
+    private String faultEvent(final String nodeId, final String faultType) {
+        return "{\"type\":\"FAULT_INJECTED\",\"nodeId\":\"%s\",\"faultType\":\"%s\"}"
+                .formatted(nodeId, faultType);
+    }
+
+    /**
+     * Fault injection adapter that keeps the orchestrator's node views in
+     * sync with the logical crash state observed by the algorithm.
+     */
+    private final class OrchestratorFaultInjectionService implements RicartAgrawalaService.FaultInjectionService {
+
+        @Override
+        public boolean isCrashed(final String nodeId) {
+            final SimulationController.NodeView view = nodesMap.get(nodeId);
+            return view != null && STATE_CRASHED.equals(view.state());
+        }
+
+        @Override
+        public void markCrashed(final String nodeId) {
+            final SimulationController.NodeView existing = nodesMap.get(nodeId);
+            if (existing == null) {
+                return;
+            }
+            final long ts = lamportClock.incrementAndGet();
+            final SimulationController.NodeView crashed =
+                    new SimulationController.NodeView(existing.id(), existing.host(), existing.port(), STATE_CRASHED, ts);
+            nodesMap.put(nodeId, crashed);
+            refreshSnapshot();
+            wsHandler.broadcast(faultEvent(nodeId, "CRASH"));
+        }
     }
 }
 

@@ -11,6 +11,7 @@ import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -72,17 +73,34 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         });
     }
 
-    private void sendSnapshot(final WebSocketSession session) throws IOException {
-        final SimulationSnapshot snapshot = stateProvider.currentSnapshot();
-        final String json = toJson(snapshot);
-        session.sendMessage(new TextMessage(json));
+    /**
+     * Broadcasts the given snapshot as a {@code SNAPSHOT} event to all
+     * currently connected WebSocket clients.
+     *
+     * @param snapshot simulation state to push
+     */
+    public void broadcastSnapshot(final SimulationSnapshot snapshot) {
+        broadcast(toSnapshotEventJson(snapshot));
     }
 
-    private String toJson(final SimulationSnapshot snapshot) {
+    private void sendSnapshot(final WebSocketSession session) throws IOException {
+        final SimulationSnapshot snapshot = stateProvider.currentSnapshot();
+        session.sendMessage(new TextMessage(toSnapshotEventJson(snapshot)));
+    }
+
+    /**
+     * Serialises a snapshot into the {@code {"type":"SNAPSHOT",...}} envelope
+     * that the frontend's {@code ingestEvent} dispatcher expects.
+     */
+    private String toSnapshotEventJson(final SimulationSnapshot snapshot) {
         try {
-            return objectMapper.writeValueAsString(snapshot);
+            final Map<String, Object> event = new LinkedHashMap<>();
+            event.put("type", "SNAPSHOT");
+            event.put("nodes", snapshot.nodes());
+            event.put("messages", snapshot.messages());
+            return objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("Failed to serialise simulation snapshot", ex);
+            throw new IllegalStateException("Failed to serialise snapshot event", ex);
         }
     }
 

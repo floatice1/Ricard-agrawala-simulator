@@ -11,8 +11,13 @@ import org.slf4j.MDC;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -28,6 +33,7 @@ public final class RicartAgrawalaService {
     private static final String MDC_NODE_ID = "nodeId";
 
     private static final long DEFAULT_REPLY_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(5);
+    private static final long DEFAULT_CS_DURATION_MILLIS = TimeUnit.SECONDS.toMillis(5);
 
     private final String nodeId;
     private final List<Node> peers;
@@ -38,18 +44,21 @@ public final class RicartAgrawalaService {
     private final WebSocketEventPublisher eventPublisher;
     private final FaultInjectionService faultInjectionService;
     private final long replyTimeoutMillis;
+    private volatile long criticalSectionDurationMillis;
 
+    private final ScheduledExecutorService scheduler;
+    private final Map<String, CompletableFuture<ReplyMessage>> pendingReplies;
     private NodeState currentState;
 
     /**
-     * Creates a new Ricart-Agrawala service instance.
+     * Creates a new Ricart-Agrawala service instance with default timeouts.
      *
-     * @param localNode            local node descriptor
-     * @param peers                list of peers participating in the algorithm
-     * @param clock                Lamport clock instance
-     * @param deferredQueue        queue for deferred requests
-     * @param nodeClient           client used to send gRPC messages
-     * @param eventPublisher       publisher used to emit WebSocket events
+     * @param localNode             local node descriptor
+     * @param peers                 list of peers participating in the algorithm
+     * @param clock                 Lamport clock instance
+     * @param deferredQueue         queue for deferred requests
+     * @param nodeClient            client used to send gRPC messages
+     * @param eventPublisher        publisher used to emit WebSocket events
      * @param faultInjectionService service responsible for injecting faults
      */
     public RicartAgrawalaService(
@@ -62,12 +71,13 @@ public final class RicartAgrawalaService {
             final FaultInjectionService faultInjectionService
     ) {
         this(localNode, peers, clock, deferredQueue, nodeClient, eventPublisher, faultInjectionService,
-                DEFAULT_REPLY_TIMEOUT_MILLIS);
+                DEFAULT_REPLY_TIMEOUT_MILLIS, DEFAULT_CS_DURATION_MILLIS);
     }
 
     /**
      * Creates a new Ricart-Agrawala service instance with an explicit reply
-     * timeout. This constructor is primarily intended for tests.
+     * timeout and the default critical section duration.
+     * This constructor preserves backward compatibility for existing tests.
      *
      * @param localNode             local node descriptor
      * @param peers                 list of peers participating in the algorithm
@@ -88,6 +98,35 @@ public final class RicartAgrawalaService {
             final FaultInjectionService faultInjectionService,
             final long replyTimeoutMillis
     ) {
+        this(localNode, peers, clock, deferredQueue, nodeClient, eventPublisher, faultInjectionService,
+                replyTimeoutMillis, DEFAULT_CS_DURATION_MILLIS);
+    }
+
+    /**
+     * Creates a new Ricart-Agrawala service instance with explicit timeouts.
+     * This constructor is primarily intended for tests.
+     *
+     * @param localNode                     local node descriptor
+     * @param peers                         list of peers participating in the algorithm
+     * @param clock                         Lamport clock instance
+     * @param deferredQueue                 queue for deferred requests
+     * @param nodeClient                    client used to send gRPC messages
+     * @param eventPublisher                publisher used to emit WebSocket events
+     * @param faultInjectionService         service responsible for injecting faults
+     * @param replyTimeoutMillis            timeout for reply messages in milliseconds
+     * @param criticalSectionDurationMillis how long the node holds the CS before releasing
+     */
+    public RicartAgrawalaService(
+            final Node localNode,
+            final List<Node> peers,
+            final LamportClock clock,
+            final RequestQueue deferredQueue,
+            final NodeClient nodeClient,
+            final WebSocketEventPublisher eventPublisher,
+            final FaultInjectionService faultInjectionService,
+            final long replyTimeoutMillis,
+            final long criticalSectionDurationMillis
+    ) {
         this.nodeId = Objects.requireNonNull(localNode, "localNode must not be null").nodeId();
         this.peers = List.copyOf(Objects.requireNonNull(peers, "peers must not be null"));
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
@@ -96,8 +135,23 @@ public final class RicartAgrawalaService {
         this.eventPublisher = Objects.requireNonNull(eventPublisher, "eventPublisher must not be null");
         this.faultInjectionService = Objects.requireNonNull(faultInjectionService, "faultInjectionService must not be null");
         this.replyTimeoutMillis = replyTimeoutMillis;
+        this.criticalSectionDurationMillis = criticalSectionDurationMillis;
         this.stateLock = new ReentrantLock();
+        this.scheduler = Executors.newSingleThreadScheduledExecutor();
+        this.pendingReplies = new ConcurrentHashMap<>();
         this.currentState = new NodeState.Released("initially released");
+    }
+
+    /**
+     * Updates the duration this node spends in the HELD state before
+     * {@link #releaseCriticalSection()} is expected to be called.
+     * The change takes effect on the next invocation of
+     * {@link #releaseCriticalSection()}.
+     *
+     * @param durationMillis new CS hold duration in milliseconds
+     */
+    public void setCriticalSectionDurationMillis(final long durationMillis) {
+        this.criticalSectionDurationMillis = durationMillis;
     }
 
     /**
@@ -108,64 +162,113 @@ public final class RicartAgrawalaService {
      */
     public void requestCriticalSection() {
         withNodeMdc(() -> {
+            final long timestamp;
+
+            // Step 1: transition to WANTED under the lock so that incoming
+            // requests observe a consistent state while this node is waiting
+            // for replies over the network.
             stateLock.lock();
             try {
-                final long timestamp = clock.tick();
+                timestamp = clock.tick();
                 final NodeState previous = currentState;
                 currentState = new NodeState.Wanted(timestamp, "requesting critical section");
                 publishStateChange(previous, currentState);
+            } finally {
+                stateLock.unlock();
+            }
 
-                final Set<String> awaitingReplies = new HashSet<>();
-                for (Node peer : peers) {
-                    if (faultInjectionService.isCrashed(peer.nodeId())) {
-                        continue;
-                    }
-                    awaitingReplies.add(peer.nodeId());
+            // Step 2: send REQUEST messages and wait for replies without
+            // holding the lock. This avoids blocking handleIncomingRequest
+            // on other nodes and prevents potential deadlocks caused by
+            // performing network I/O while holding stateLock.
+            final Set<String> awaitingReplies = new HashSet<>();
+            final Set<CompletableFuture<ReplyMessage>> futures = new HashSet<>();
+            for (Node peer : peers) {
+                if (faultInjectionService.isCrashed(peer.nodeId())) {
+                    continue;
                 }
+                final String peerId = peer.nodeId();
+                awaitingReplies.add(peerId);
+                final CompletableFuture<ReplyMessage> future = new CompletableFuture<>();
+                pendingReplies.put(peerId, future);
+                futures.add(future);
+            }
 
-                final RequestMessage request = RequestMessage.newBuilder()
-                        .setTimestamp(timestamp)
-                        .setNodeId(nodeId)
-                        .build();
+            final RequestMessage request = RequestMessage.newBuilder()
+                    .setTimestamp(timestamp)
+                    .setNodeId(nodeId)
+                    .build();
 
-                for (Node peer : peers) {
-                    final String targetId = peer.nodeId();
-                    if (!awaitingReplies.contains(targetId)) {
-                        continue;
-                    }
-                    publishMessageSent(nodeId, targetId, "REQUEST", timestamp);
-                    try {
-                        final ReplyMessage reply = nodeClient.sendRequest(targetId, request, replyTimeoutMillis);
-                        if (!reply.getGranted()) {
-                            throw new IllegalStateException("Reply not granted from " + targetId);
-                        }
-                        awaitingReplies.remove(targetId);
-                    } catch (RuntimeException ex) {
-                        awaitingReplies.remove(targetId);
-                        faultInjectionService.markCrashed(targetId);
-                        publishTimeout(nodeId, targetId);
-                        LOGGER.warn("Timeout or failure when waiting for reply from {}", targetId, ex);
+            for (Node peer : peers) {
+                final String targetId = peer.nodeId();
+                if (!awaitingReplies.contains(targetId)) {
+                    continue;
+                }
+                publishMessageSent(nodeId, targetId, "REQUEST", timestamp);
+                nodeClient.sendRequestAsync(targetId, request);
+            }
+
+            try {
+                CompletableFuture
+                        .allOf(futures.toArray(CompletableFuture[]::new))
+                        .get(replyTimeoutMillis, TimeUnit.MILLISECONDS);
+            } catch (Exception ex) {
+                // On timeout or interruption, publish TIMEOUT events for peers
+                // whose replies did not arrive, but do not automatically mark
+                // them as crashed. This allows the administrator to inject
+                // faults explicitly via the control panel.
+                for (String peerId : awaitingReplies) {
+                    final CompletableFuture<ReplyMessage> future = pendingReplies.get(peerId);
+                    if (future != null && !future.isDone()) {
+                        publishTimeout(nodeId, peerId);
                     }
                 }
+                LOGGER.warn("Timeout or failure while waiting for replies in requestCriticalSection for node {}", nodeId, ex);
+            } finally {
+                // Clean up pending entries for this round
+                for (String peerId : awaitingReplies) {
+                    pendingReplies.remove(peerId);
+                }
+            }
 
+            // Step 3: once all relevant replies have been received (or peers
+            // marked as crashed), enter HELD under the lock so that subsequent
+            // incoming requests see the correct state, and schedule an
+            // automatic release of the critical section after the configured
+            // duration.
+            stateLock.lock();
+            try {
                 final NodeState from = currentState;
                 currentState = new NodeState.Held(timestamp, "entered critical section");
                 publishStateChange(from, currentState);
             } finally {
                 stateLock.unlock();
             }
+
+            scheduler.schedule(this::releaseCriticalSection, 0L, TimeUnit.MILLISECONDS);
         });
     }
 
     /**
-     * Releases the critical section and sends replies to any deferred
-     * requests that were queued while the node was in {@link NodeState.Held}
-     * or {@link NodeState.Wanted}.
+     * Simulates the node working inside the critical section for
+     * {@code criticalSectionDurationMillis} milliseconds and then releases it,
+     * sending replies to any deferred requests that were queued while the node
+     * was in {@link NodeState.Held} or {@link NodeState.Wanted}.
+     * <p>
+     * The {@link Thread#sleep} call blocks the calling thread for the configured
+     * duration before the HELD → RELEASED transition is published.
+     * </p>
      */
     public void releaseCriticalSection() {
         withNodeMdc(() -> {
             stateLock.lock();
             try {
+                if (!(currentState instanceof NodeState.Held)) {
+                    return;
+                }
+
+                sleepForCsDuration();
+
                 final NodeState from = currentState;
                 currentState = new NodeState.Released("released critical section");
                 publishStateChange(from, currentState);
@@ -176,7 +279,7 @@ public final class RicartAgrawalaService {
                             .setFromNodeId(nodeId)
                             .setGranted(true)
                             .build();
-                    publishMessageSent(nodeId, targetId, "REPLY", request.getTimestamp());
+                    publishMessageSent(nodeId, targetId, "REPLY", clock.tick());
                     nodeClient.sendReply(targetId, reply);
                 });
             } finally {
@@ -199,20 +302,34 @@ public final class RicartAgrawalaService {
             try {
                 final NodeState stateSnapshot = currentState;
                 final boolean shouldDefer;
+                final String decision;
 
                 if (stateSnapshot instanceof NodeState.Held) {
                     shouldDefer = true;
+                    decision = "DEFER_HELD";
                 } else if (stateSnapshot instanceof NodeState.Wanted wantedState) {
                     final long localTs = wantedState.timestamp();
-                    shouldDefer = compareRequest(localTs, nodeId, timestamp, fromNodeId) < 0;
+                    final int cmp = compareRequest(localTs, nodeId, timestamp, fromNodeId);
+                    shouldDefer = cmp < 0;
+                    decision = shouldDefer ? "DEFER_WANTED_WITH_HIGHER_PRIORITY" : "REPLY_WANTED_WITH_LOWER_PRIORITY";
                 } else {
                     shouldDefer = false;
+                    decision = "REPLY_OTHER_STATE";
                 }
 
                 final RequestMessage request = RequestMessage.newBuilder()
                         .setTimestamp(timestamp)
                         .setNodeId(fromNodeId)
                         .build();
+
+                LOGGER.debug(
+                        "Node {} in state {} received REQUEST from {} at ts={} — decision: {}",
+                        nodeId,
+                        stateName(stateSnapshot),
+                        fromNodeId,
+                        timestamp,
+                        decision
+                );
 
                 if (shouldDefer) {
                     deferredQueue.enqueue(request);
@@ -246,6 +363,33 @@ public final class RicartAgrawalaService {
         }
     }
 
+    /**
+     * Receives a reply message from a peer and completes the corresponding
+     * {@link CompletableFuture} registered in {@link #requestCriticalSection()}.
+     *
+     * @param fromNodeId identifier of the replying node
+     * @param reply      reply payload
+     */
+    public void receiveReply(final String fromNodeId, final ReplyMessage reply) {
+        final CompletableFuture<ReplyMessage> future = pendingReplies.get(fromNodeId);
+        if (future != null && !future.isDone()) {
+            future.complete(reply);
+        }
+    }
+
+    private void sleepForCsDuration() {
+        final long duration = criticalSectionDurationMillis;
+        if (duration <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(duration);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            LOGGER.warn("CS sleep interrupted for node {}", nodeId, ex);
+        }
+    }
+
     private int compareRequest(final long tsA, final String nodeA, final long tsB, final String nodeB) {
         if (tsA < tsB) {
             return -1;
@@ -257,7 +401,7 @@ public final class RicartAgrawalaService {
     }
 
     private void publishStateChange(final NodeState from, final NodeState to) {
-        final long ts = clock.get();
+        final long ts = clock.tick();
         final String payload = """
                 {"type":"STATE_CHANGE","nodeId":"%s","from":"%s","to":"%s","timestamp":%d}
                 """.formatted(nodeId, stateName(from), stateName(to), ts);
@@ -265,9 +409,10 @@ public final class RicartAgrawalaService {
     }
 
     private void publishMessageSent(final String from, final String to, final String msgType, final long lamportTs) {
+        final long ts = clock.tick();
         final String payload = """
                 {"type":"MESSAGE_SENT","from":"%s","to":"%s","msgType":"%s","lamportTs":%d}
-                """.formatted(from, to, msgType, lamportTs);
+                """.formatted(from, to, msgType, ts);
         eventPublisher.publish(payload.trim());
     }
 
@@ -310,14 +455,12 @@ public final class RicartAgrawalaService {
     public interface NodeClient {
 
         /**
-         * Sends a request message and waits for a reply or timeout.
+         * Sends a request message asynchronously without waiting for a reply.
          *
-         * @param targetNodeId       identifier of the target node
-         * @param requestMessage     request payload
-         * @param timeoutMillis      maximum time to wait in milliseconds
-         * @return reply message
+         * @param targetNodeId   identifier of the target node
+         * @param requestMessage request payload
          */
-        ReplyMessage sendRequest(String targetNodeId, RequestMessage requestMessage, long timeoutMillis);
+        void sendRequestAsync(String targetNodeId, RequestMessage requestMessage);
 
         /**
          * Sends a reply message without waiting for a response.

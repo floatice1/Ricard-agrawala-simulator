@@ -1,0 +1,25 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Sora:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  font-family: theme(fontFamily.ui);
+  background: #0f172a;
+}
+
+.surface {
+  background: #1e293b;
+}
+
+.log-mono {
+  font-family: theme(fontFamily.mono);
+}
+

@@ -23,6 +23,10 @@ import java.util.Objects;
 public class JwtService {
 
     private static final String ROLE_CLAIM = "role";
+    private static final String TOKEN_TYPE_CLAIM = "typ";
+    private static final String TOKEN_TYPE_TEMP = "TEMP";
+    private static final long TEMP_TOKEN_VALIDITY_SECONDS = 300L;
+    private static final String DEFAULT_ROLE = "USER";
 
     private final String issuer;
     private final long accessTokenValiditySeconds;
@@ -71,7 +75,7 @@ public class JwtService {
      * @return signed JWT string
      */
     public String generateToken(final String userId) {
-        return generateTokenInternal(userId, "USER", accessTokenValiditySeconds);
+        return generateAccessToken(userId, DEFAULT_ROLE);
     }
 
     /**
@@ -81,7 +85,61 @@ public class JwtService {
      * @return signed refresh JWT string
      */
     public String generateRefreshToken(final String userId) {
-        return generateTokenInternal(userId, "USER", refreshTokenValiditySeconds);
+        return generateRefreshToken(userId, DEFAULT_ROLE);
+    }
+
+    /**
+     * Generates an access token for the given user and role.
+     *
+     * @param userId user identifier (sub)
+     * @param role   role claim value
+     * @return signed JWT string
+     */
+    public String generateAccessToken(final String userId, final String role) {
+        return generateTokenInternal(userId, role, accessTokenValiditySeconds, null);
+    }
+
+    /**
+     * Generates a refresh token for the given user and role.
+     *
+     * @param userId user identifier (sub)
+     * @param role   role claim value
+     * @return signed JWT string
+     */
+    public String generateRefreshToken(final String userId, final String role) {
+        return generateTokenInternal(userId, role, refreshTokenValiditySeconds, null);
+    }
+
+    /**
+     * Generates a short-lived temporary token used between password verification and MFA.
+     *
+     * @param userId user identifier (sub)
+     * @param role   role claim value
+     * @return signed JWT string valid for 5 minutes
+     */
+    public String generateTempToken(final String userId, final String role) {
+        return generateTokenInternal(userId, role, TEMP_TOKEN_VALIDITY_SECONDS, TOKEN_TYPE_TEMP);
+    }
+
+    /**
+     * Validates a temporary MFA token.
+     *
+     * @param token JWT string to validate
+     * @return {@code true} if token is a valid, unexpired temp token
+     */
+    public boolean validateTempToken(final String token) {
+        try {
+            final Jws<Claims> jws = parse(token);
+            final Claims claims = jws.getPayload();
+            final String typ = claims.get(TOKEN_TYPE_CLAIM, String.class);
+            if (!TOKEN_TYPE_TEMP.equals(typ)) {
+                return false;
+            }
+            final Date expiration = claims.getExpiration();
+            return expiration != null && expiration.toInstant().isAfter(Instant.now());
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     /**
@@ -113,18 +171,39 @@ public class JwtService {
         return jws.getPayload().getSubject();
     }
 
-    private String generateTokenInternal(final String userId, final String role, final long validitySeconds) {
+    /**
+     * Extracts the role claim from the given JWT.
+     *
+     * @param token JWT string
+     * @return role string, or {@code "USER"} if the claim is absent
+     */
+    public String extractRole(final String token) {
+        final Jws<Claims> jws = parse(token);
+        final String role = jws.getPayload().get(ROLE_CLAIM, String.class);
+        return role != null ? role : DEFAULT_ROLE;
+    }
+
+    private String generateTokenInternal(
+            final String userId,
+            final String role,
+            final long validitySeconds,
+            final String tokenType
+    ) {
         final Instant now = Instant.now();
         final Instant expiry = now.plusSeconds(validitySeconds);
 
-        return Jwts.builder()
+        final var builder = Jwts.builder()
                 .subject(userId)
                 .claim(ROLE_CLAIM, role)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiry))
-                .issuer(issuer)
-                .signWith(signingKey)
-                .compact();
+                .issuer(issuer);
+
+        if (tokenType != null && !tokenType.isBlank()) {
+            builder.claim(TOKEN_TYPE_CLAIM, tokenType);
+        }
+
+        return builder.signWith(signingKey).compact();
     }
 
     private Jws<Claims> parse(final String token) {
