@@ -177,6 +177,9 @@ public final class RicartAgrawalaService {
                 stateLock.unlock();
             }
 
+            LOGGER.info("=== requestCriticalSection peers={} ===", 
+                peers.stream().map(Node::nodeId).toList());
+
             // Step 2: send REQUEST messages and wait for replies without
             // holding the lock. This avoids blocking handleIncomingRequest
             // on other nodes and prevents potential deadlocks caused by
@@ -261,30 +264,31 @@ public final class RicartAgrawalaService {
      */
     public void releaseCriticalSection() {
         withNodeMdc(() -> {
+            sleepForCsDuration();
+
+            final List<RequestMessage> deferred;
             stateLock.lock();
             try {
                 if (!(currentState instanceof NodeState.Held)) {
                     return;
                 }
-
-                sleepForCsDuration();
-
                 final NodeState from = currentState;
                 currentState = new NodeState.Released("released critical section");
                 publishStateChange(from, currentState);
-
-                deferredQueue.drainAll().forEach(request -> {
-                    final String targetId = request.getNodeId();
-                    final ReplyMessage reply = ReplyMessage.newBuilder()
-                            .setFromNodeId(nodeId)
-                            .setGranted(true)
-                            .build();
-                    publishMessageSent(nodeId, targetId, "REPLY", clock.tick());
-                    nodeClient.sendReply(targetId, reply);
-                });
+                deferred = deferredQueue.drainAll();
             } finally {
                 stateLock.unlock();
             }
+
+            deferred.forEach(request -> {
+                final String targetId = request.getNodeId();
+                final ReplyMessage reply = ReplyMessage.newBuilder()
+                        .setFromNodeId(nodeId)
+                        .setGranted(true)
+                        .build();
+                publishMessageSent(nodeId, targetId, "REPLY", clock.tick());
+                nodeClient.sendReply(targetId, reply);
+            });
         });
     }
 
@@ -297,11 +301,15 @@ public final class RicartAgrawalaService {
      * @param timestamp  Lamport timestamp of the request
      */
     public void handleIncomingRequest(final String fromNodeId, final long timestamp) {
+        LOGGER.info("=== handleIncomingRequest CALLED === node={} from={}",
+                nodeId, fromNodeId);
         withNodeMdc(() -> {
+            final boolean shouldDefer;
+            final RequestMessage request;
+
             stateLock.lock();
             try {
                 final NodeState stateSnapshot = currentState;
-                final boolean shouldDefer;
                 final String decision;
 
                 if (stateSnapshot instanceof NodeState.Held) {
@@ -311,13 +319,15 @@ public final class RicartAgrawalaService {
                     final long localTs = wantedState.timestamp();
                     final int cmp = compareRequest(localTs, nodeId, timestamp, fromNodeId);
                     shouldDefer = cmp < 0;
-                    decision = shouldDefer ? "DEFER_WANTED_WITH_HIGHER_PRIORITY" : "REPLY_WANTED_WITH_LOWER_PRIORITY";
+                    decision = shouldDefer
+                            ? "DEFER_WANTED_WITH_HIGHER_PRIORITY"
+                            : "REPLY_WANTED_WITH_LOWER_PRIORITY";
                 } else {
                     shouldDefer = false;
                     decision = "REPLY_OTHER_STATE";
                 }
 
-                final RequestMessage request = RequestMessage.newBuilder()
+                request = RequestMessage.newBuilder()
                         .setTimestamp(timestamp)
                         .setNodeId(fromNodeId)
                         .build();
@@ -334,16 +344,20 @@ public final class RicartAgrawalaService {
                 if (shouldDefer) {
                     deferredQueue.enqueue(request);
                     LOGGER.info("Deferring request from {}", fromNodeId);
-                } else {
-                    final ReplyMessage reply = ReplyMessage.newBuilder()
-                            .setFromNodeId(nodeId)
-                            .setGranted(true)
-                            .build();
-                    publishMessageSent(nodeId, fromNodeId, "REPLY", timestamp);
-                    nodeClient.sendReply(fromNodeId, reply);
                 }
             } finally {
                 stateLock.unlock();
+            }
+
+            if (!shouldDefer) {
+                LOGGER.info("=== SENDING REPLY === node={} to={}", nodeId, fromNodeId);
+                final ReplyMessage reply = ReplyMessage.newBuilder()
+                        .setFromNodeId(nodeId)
+                        .setGranted(true)
+                        .build();
+                publishMessageSent(nodeId, fromNodeId, "REPLY", timestamp);
+                nodeClient.sendReply(fromNodeId, reply);
+                LOGGER.info("=== REPLY SENT === node={} to={}", nodeId, fromNodeId);
             }
         });
     }
@@ -371,6 +385,9 @@ public final class RicartAgrawalaService {
      * @param reply      reply payload
      */
     public void receiveReply(final String fromNodeId, final ReplyMessage reply) {
+        LOGGER.info("=== receiveReply CALLED === node={} from={} pendingKeys={} futureExists={}",
+            nodeId, fromNodeId, pendingReplies.keySet(),
+            pendingReplies.get(fromNodeId) != null);
         final CompletableFuture<ReplyMessage> future = pendingReplies.get(fromNodeId);
         if (future != null && !future.isDone()) {
             future.complete(reply);

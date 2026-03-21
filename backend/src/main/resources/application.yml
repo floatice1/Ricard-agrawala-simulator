@@ -36,6 +36,7 @@ grpc:
 
 simulation:
   critical-section-duration-ms: 5000
+  reply-timeout-ms: 30000
 
 security:
   jwt:

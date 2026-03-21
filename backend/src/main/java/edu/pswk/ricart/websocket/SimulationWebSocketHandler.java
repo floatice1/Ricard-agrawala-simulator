@@ -64,10 +64,12 @@ public class SimulationWebSocketHandler extends TextWebSocketHandler {
         final TextMessage message = new TextMessage(jsonPayload);
         sessions.values().forEach(session -> {
             if (session.isOpen()) {
-                try {
-                    session.sendMessage(message);
-                } catch (IOException ex) {
-                    LOGGER.warn("Failed to send WebSocket message to session {}", session.getId(), ex);
+                synchronized (session) {
+                    try {
+                        session.sendMessage(message);
+                    } catch (IOException ex) {
+                        LOGGER.warn("Failed to send WebSocket message to session {}", session.getId(), ex);
+                    }
                 }
             }
         });

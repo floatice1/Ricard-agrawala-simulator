@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
-
+import java.util.concurrent.Executors;
 /**
  * In-memory implementation of {@link NodeClient} that routes REQUEST and
  * REPLY messages directly between {@link InMemoryNodeService} instances
@@ -22,6 +22,7 @@ public final class DirectNodeClient implements NodeClient {
     private final String localNodeId;
     private final Map<String, InMemoryNodeService> allNodes;
     private final ExecutorService executor;
+    private final ExecutorService replyExecutor;
 
     /**
      * Creates a new client instance for the given local node identifier.
@@ -33,11 +34,13 @@ public final class DirectNodeClient implements NodeClient {
     public DirectNodeClient(
             final String localNodeId,
             final Map<String, InMemoryNodeService> allNodes,
-            final ExecutorService executor
+            final ExecutorService executor,
+            final ExecutorService replyExecutor
     ) {
         this.localNodeId = Objects.requireNonNull(localNodeId, "localNodeId must not be null");
         this.allNodes = Objects.requireNonNull(allNodes, "allNodes must not be null");
         this.executor = Objects.requireNonNull(executor, "executor must not be null");
+        this.replyExecutor = Objects.requireNonNull(replyExecutor, "replyExecutor must not be null");
     }
 
     @Override
@@ -62,7 +65,12 @@ public final class DirectNodeClient implements NodeClient {
         if (target == null) {
             return;
         }
-        target.receiveReply(localNodeId, replyMessage);
+        LOGGER.info("=== sendReply submitting === from={} to={}", localNodeId, targetNodeId);
+        replyExecutor.submit(() -> {
+            LOGGER.info("=== sendReply executing === from={} to={}", localNodeId, targetNodeId);
+            target.receiveReply(localNodeId, replyMessage);
+        });
+        LOGGER.info("=== sendReply submitted === from={} to={}", localNodeId, targetNodeId);
     }
 }
 

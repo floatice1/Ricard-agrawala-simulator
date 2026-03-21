@@ -50,13 +50,15 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
     private static final String DEFAULT_HOST = "localhost";
     private static final int BASE_PORT = 9001;
     private static final long MIN_CS_DURATION_MS = 100L;
-    private static final long DEFAULT_REPLY_TIMEOUT_MS = 5_000L;
+    private static final long DEFAULT_REPLY_TIMEOUT_MS = 30_000L;
 
     private final AtomicReference<SimulationController.SimulationSnapshot> snapshotRef;
     private final ConcurrentMap<String, SimulationController.NodeView> nodesMap;
     private final AtomicLong lamportClock;
     private final AtomicLong csDurationMs;
+    private final AtomicLong replyTimeoutMs;
     private final ExecutorService executor;
+    private final ExecutorService replyExecutor = Executors.newCachedThreadPool();
     private final ConcurrentMap<String, RicartAgrawalaService> nodeServices;
     private final ConcurrentMap<String, InMemoryNodeService> nodeEndpoints;
     private final SimulationWebSocketHandler wsHandler;
@@ -70,13 +72,15 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
      */
     public InMemorySimulationOrchestrator(
             @Lazy final SimulationWebSocketHandler wsHandler,
-            @Value("${simulation.critical-section-duration-ms:5000}") final long csDurationMsFromConfig
+            @Value("${simulation.critical-section-duration-ms:5000}") final long csDurationMsFromConfig,
+            @Value("${simulation.reply-timeout-ms:30000}") final long replyTimeoutMsFromConfig
     ) {
         this.wsHandler = Objects.requireNonNull(wsHandler, "wsHandler must not be null");
         this.snapshotRef = new AtomicReference<>(emptySnapshot());
         this.nodesMap = new ConcurrentHashMap<>();
         this.lamportClock = new AtomicLong(0);
         this.csDurationMs = new AtomicLong(csDurationMsFromConfig);
+        this.replyTimeoutMs = new AtomicLong(replyTimeoutMsFromConfig);
         this.executor = Executors.newCachedThreadPool();
         this.nodeServices = new ConcurrentHashMap<>();
         this.nodeEndpoints = new ConcurrentHashMap<>();
@@ -119,7 +123,7 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
                     .filter(n -> !n.nodeId().equals(self.nodeId()))
                     .toList();
 
-            final DirectNodeClient client = new DirectNodeClient(self.nodeId(), nodeEndpoints, executor);
+            final DirectNodeClient client = new DirectNodeClient(self.nodeId(), nodeEndpoints, executor, replyExecutor);
 
             final RicartAgrawalaService service = new RicartAgrawalaService(
                     self,
@@ -129,7 +133,7 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
                     client,
                     wsHandler::broadcast,
                     new OrchestratorFaultInjectionService(),
-                    DEFAULT_REPLY_TIMEOUT_MS,
+                    replyTimeoutMs.get(),
                     csDurationMs.get()
             );
 

@@ -3,3 +3,6 @@ target/
 *.class
 node_modules/
 .env
+.DS_Store
+frontend/dist/
+frontend/test-store.js
