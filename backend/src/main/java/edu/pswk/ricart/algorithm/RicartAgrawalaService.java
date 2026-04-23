@@ -282,11 +282,13 @@ public final class RicartAgrawalaService {
 
             deferred.forEach(request -> {
                 final String targetId = request.getNodeId();
+                final long deferredReplyTs = clock.tick();
                 final ReplyMessage reply = ReplyMessage.newBuilder()
                         .setFromNodeId(nodeId)
                         .setGranted(true)
+                        .setTimestamp(deferredReplyTs)
                         .build();
-                publishMessageSent(nodeId, targetId, "REPLY", clock.tick());
+                publishMessageSent(nodeId, targetId, "REPLY", deferredReplyTs);
                 nodeClient.sendReply(targetId, reply);
             });
         });
@@ -309,6 +311,7 @@ public final class RicartAgrawalaService {
 
             stateLock.lock();
             try {
+                clock.update(timestamp);
                 final NodeState stateSnapshot = currentState;
                 final String decision;
 
@@ -351,11 +354,13 @@ public final class RicartAgrawalaService {
 
             if (!shouldDefer) {
                 LOGGER.info("=== SENDING REPLY === node={} to={}", nodeId, fromNodeId);
+                final long replyTs = clock.tick();
                 final ReplyMessage reply = ReplyMessage.newBuilder()
                         .setFromNodeId(nodeId)
                         .setGranted(true)
+                        .setTimestamp(replyTs)
                         .build();
-                publishMessageSent(nodeId, fromNodeId, "REPLY", timestamp);
+                publishMessageSent(nodeId, fromNodeId, "REPLY", replyTs);
                 nodeClient.sendReply(fromNodeId, reply);
                 LOGGER.info("=== REPLY SENT === node={} to={}", nodeId, fromNodeId);
             }
@@ -388,6 +393,9 @@ public final class RicartAgrawalaService {
         LOGGER.info("=== receiveReply CALLED === node={} from={} pendingKeys={} futureExists={}",
             nodeId, fromNodeId, pendingReplies.keySet(),
             pendingReplies.get(fromNodeId) != null);
+        if (reply.getTimestamp() > 0) {
+            clock.update(reply.getTimestamp());
+        }
         final CompletableFuture<ReplyMessage> future = pendingReplies.get(fromNodeId);
         if (future != null && !future.isDone()) {
             future.complete(reply);

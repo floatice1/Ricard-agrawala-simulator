@@ -16,6 +16,7 @@ message RequestMessage {
 message ReplyMessage {
   string fromNodeId = 1;
   bool granted = 2;
+  int64 timestamp = 3;
 }
 
 // Status of a node in the distributed system.
