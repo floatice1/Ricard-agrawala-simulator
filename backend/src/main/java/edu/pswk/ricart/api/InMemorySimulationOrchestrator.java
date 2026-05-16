@@ -1,7 +1,8 @@
 package edu.pswk.ricart.api;
 
-import edu.pswk.ricart.algorithm.DirectNodeClient;
+import edu.pswk.ricart.algorithm.GrpcNodeClient;
 import edu.pswk.ricart.algorithm.InMemoryNodeService;
+import edu.pswk.ricart.algorithm.NodeGrpcServer;
 import edu.pswk.ricart.algorithm.RequestQueue;
 import edu.pswk.ricart.algorithm.RicartAgrawalaService;
 import edu.pswk.ricart.domain.LamportClock;
@@ -12,8 +13,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,9 +59,10 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
     private final AtomicLong csDurationMs;
     private final AtomicLong replyTimeoutMs;
     private final ExecutorService executor;
-    private final ExecutorService replyExecutor = Executors.newCachedThreadPool();
     private final ConcurrentMap<String, RicartAgrawalaService> nodeServices;
     private final ConcurrentMap<String, InMemoryNodeService> nodeEndpoints;
+    private final ConcurrentMap<String, NodeGrpcServer> grpcServers;
+    private final ConcurrentMap<String, GrpcNodeClient> grpcClients;
     private final SimulationWebSocketHandler wsHandler;
 
     /**
@@ -84,6 +86,8 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
         this.executor = Executors.newCachedThreadPool();
         this.nodeServices = new ConcurrentHashMap<>();
         this.nodeEndpoints = new ConcurrentHashMap<>();
+        this.grpcServers = new ConcurrentHashMap<>();
+        this.grpcClients = new ConcurrentHashMap<>();
     }
 
     @Override
@@ -96,6 +100,7 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
         if (nodeCount <= 0) {
             throw new IllegalArgumentException("nodeCount must be positive, was: " + nodeCount);
         }
+        shutdownGrpcResources();
         nodesMap.clear();
         lamportClock.set(0);
         nodeServices.clear();
@@ -117,13 +122,14 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
             nodesMap.put(d.nodeId(), view);
         }
 
-        // Create services and endpoints
+        // Loop 1: create GrpcNodeClient + RicartAgrawalaService + InMemoryNodeService per node
         for (Node self : descriptors) {
             final List<Node> peers = descriptors.stream()
                     .filter(n -> !n.nodeId().equals(self.nodeId()))
                     .toList();
 
-            final DirectNodeClient client = new DirectNodeClient(self.nodeId(), nodeEndpoints, executor, replyExecutor);
+            final GrpcNodeClient client = new GrpcNodeClient(peers);
+            grpcClients.put(self.nodeId(), client);
 
             final RicartAgrawalaService service = new RicartAgrawalaService(
                     self,
@@ -140,6 +146,20 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
             final InMemoryNodeService endpoint = new InMemoryNodeService(service);
             nodeServices.put(self.nodeId(), service);
             nodeEndpoints.put(self.nodeId(), endpoint);
+        }
+
+        // Loop 2: start one gRPC server per node (all services and endpoints ready by now)
+        for (Node node : descriptors) {
+            final NodeGrpcServer grpcServer =
+                    new NodeGrpcServer(nodeEndpoints.get(node.nodeId()), node.port());
+            try {
+                grpcServer.start();
+            } catch (IOException ex) {
+                throw new IllegalStateException(
+                        "Failed to start gRPC server for " + node.nodeId()
+                        + " on port " + node.port(), ex);
+            }
+            grpcServers.put(node.nodeId(), grpcServer);
         }
 
         final SimulationController.SimulationSnapshot snapshot = buildSnapshot();
@@ -167,6 +187,7 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
 
     @Override
     public void reset() {
+        shutdownGrpcResources();
         nodesMap.clear();
         lamportClock.set(0);
         nodeServices.clear();
@@ -236,6 +257,13 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
     private String faultEvent(final String nodeId, final String faultType) {
         return "{\"type\":\"FAULT_INJECTED\",\"nodeId\":\"%s\",\"faultType\":\"%s\"}"
                 .formatted(nodeId, faultType);
+    }
+
+    private void shutdownGrpcResources() {
+        grpcServers.values().forEach(NodeGrpcServer::shutdown);
+        grpcServers.clear();
+        grpcClients.values().forEach(GrpcNodeClient::shutdown);
+        grpcClients.clear();
     }
 
     /**

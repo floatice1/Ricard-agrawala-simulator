@@ -32,7 +32,7 @@ logging:
 
 grpc:
   server:
-    port: 9090
+    port: -1
 
 simulation:
   critical-section-duration-ms: 5000

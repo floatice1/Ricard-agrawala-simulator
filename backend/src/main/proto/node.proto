@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package ricart;
 
+import "google/protobuf/empty.proto";
+
 option java_multiple_files = true;
 option java_package = "edu.pswk.ricart.grpc";
 option java_outer_classname = "NodeServiceProto";
@@ -49,7 +51,8 @@ message FaultResponse {
 
 // gRPC service exposing operations for the Ricart-Agrawala simulation nodes.
 service NodeService {
-  rpc SendRequest(RequestMessage) returns (ReplyMessage);
+  rpc SendRequest(RequestMessage) returns (google.protobuf.Empty);
+  rpc SendReply(ReplyMessage) returns (google.protobuf.Empty);
   rpc SendHeartbeat(HeartbeatMessage) returns (HeartbeatMessage);
   rpc InjectFault(FaultRequest) returns (FaultResponse);
 }

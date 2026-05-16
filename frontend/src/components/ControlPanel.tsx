@@ -33,6 +33,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({ apiBaseUrl, accessTo
   const client = useMemo(() => createApiClient({ baseUrl: apiBaseUrl }), [apiBaseUrl]);
 
   const start = async () => {
+    resetSimulation();
     await client.post('/api/simulation/start', { nodeCount });
   };
 
