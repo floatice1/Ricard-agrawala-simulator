@@ -76,6 +76,16 @@ public class RicartAgrawalaServiceTest {
             public void markCrashed(final String nodeId) {
                 // no-op for this test
             }
+
+            @Override
+            public boolean isPartitioned(final String nodeId) {
+                return false;
+            }
+
+            @Override
+            public long getLatencyMs(final String nodeId) {
+                return 0L;
+            }
         };
 
         final WebSocketEventPublisher noopPublisher = jsonPayload -> {

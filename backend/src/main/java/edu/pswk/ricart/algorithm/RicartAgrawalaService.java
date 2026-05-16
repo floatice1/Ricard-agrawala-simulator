@@ -497,8 +497,8 @@ public final class RicartAgrawalaService {
     }
 
     /**
-     * Abstraction over the fault injection subsystem used to simulate crash
-     * and timeout scenarios for particular nodes.
+     * Abstraction over the fault injection subsystem used to simulate crash,
+     * network partition, and latency scenarios for particular nodes.
      */
     public interface FaultInjectionService {
 
@@ -517,6 +517,25 @@ public final class RicartAgrawalaService {
          * @param nodeId node identifier
          */
         void markCrashed(String nodeId);
+
+        /**
+         * Indicates whether the given node is network-partitioned (isolated).
+         * A partitioned node can still run its local algorithm but all
+         * messages to and from it are silently dropped at the transport layer.
+         *
+         * @param nodeId node identifier
+         * @return {@code true} if the node is partitioned
+         */
+        boolean isPartitioned(String nodeId);
+
+        /**
+         * Returns the artificial send delay in milliseconds for a node whose
+         * outgoing messages should be slowed down to simulate network latency.
+         *
+         * @param nodeId node identifier
+         * @return delay in milliseconds, or {@code 0} if no latency is configured
+         */
+        long getLatencyMs(String nodeId);
     }
 
     /**

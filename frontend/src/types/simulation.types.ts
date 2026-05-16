@@ -1,4 +1,4 @@
-export type NodeState = 'RELEASED' | 'WANTED' | 'HELD' | 'CRASHED';
+export type NodeState = 'RELEASED' | 'WANTED' | 'HELD' | 'CRASHED' | 'PARTITIONED';
 
 export type FaultType = 'CRASH' | 'NETWORK_PARTITION' | 'LATENCY';
 

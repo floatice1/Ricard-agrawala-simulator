@@ -9,6 +9,8 @@ import edu.pswk.ricart.domain.LamportClock;
 import edu.pswk.ricart.domain.Node;
 import edu.pswk.ricart.domain.NodeState;
 import edu.pswk.ricart.websocket.SimulationWebSocketHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -43,10 +45,13 @@ import java.util.stream.IntStream;
 @Service
 public final class InMemorySimulationOrchestrator implements SimulationController.SimulationOrchestrator {
 
-    private static final String STATE_RELEASED = "RELEASED";
-    private static final String STATE_WANTED = "WANTED";
-    private static final String STATE_HELD = "HELD";
-    private static final String STATE_CRASHED = "CRASHED";
+    private static final Logger LOGGER = LoggerFactory.getLogger(InMemorySimulationOrchestrator.class);
+
+    private static final String STATE_RELEASED    = "RELEASED";
+    private static final String STATE_WANTED      = "WANTED";
+    private static final String STATE_HELD        = "HELD";
+    private static final String STATE_CRASHED     = "CRASHED";
+    private static final String STATE_PARTITIONED = "PARTITIONED";
 
     private static final String DEFAULT_HOST = "localhost";
     private static final int BASE_PORT = 9001;
@@ -64,6 +69,9 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
     private final ConcurrentMap<String, NodeGrpcServer> grpcServers;
     private final ConcurrentMap<String, GrpcNodeClient> grpcClients;
     private final SimulationWebSocketHandler wsHandler;
+
+    private final ConcurrentMap<String, Boolean> partitionedNodes = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Long>    nodeLatencyMs    = new ConcurrentHashMap<>();
 
     /**
      * Creates a new orchestrator instance with an empty initial state.
@@ -105,6 +113,8 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
         lamportClock.set(0);
         nodeServices.clear();
         nodeEndpoints.clear();
+        partitionedNodes.clear();
+        nodeLatencyMs.clear();
 
         // Create logical node descriptors
         final List<Node> descriptors = IntStream.rangeClosed(1, nodeCount)
@@ -128,7 +138,11 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
                     .filter(n -> !n.nodeId().equals(self.nodeId()))
                     .toList();
 
-            final GrpcNodeClient client = new GrpcNodeClient(peers);
+            // One shared fault-service instance per node so both GrpcNodeClient
+            // and RicartAgrawalaService read from the same orchestrator state.
+            final OrchestratorFaultInjectionService faultSvc = new OrchestratorFaultInjectionService();
+
+            final GrpcNodeClient client = new GrpcNodeClient(self, peers, faultSvc);
             grpcClients.put(self.nodeId(), client);
 
             final RicartAgrawalaService service = new RicartAgrawalaService(
@@ -138,7 +152,7 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
                     new RequestQueue(),
                     client,
                     wsHandler::broadcast,
-                    new OrchestratorFaultInjectionService(),
+                    faultSvc,
                     replyTimeoutMs.get(),
                     csDurationMs.get()
             );
@@ -192,6 +206,8 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
         lamportClock.set(0);
         nodeServices.clear();
         nodeEndpoints.clear();
+        partitionedNodes.clear();
+        nodeLatencyMs.clear();
         final SimulationController.SimulationSnapshot snapshot = emptySnapshot();
         snapshotRef.set(snapshot);
         wsHandler.broadcastSnapshot(snapshot);
@@ -221,9 +237,32 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
             return;
         }
         final long ts = lamportClock.incrementAndGet();
-        final SimulationController.NodeView crashed =
-                new SimulationController.NodeView(node.id(), node.host(), node.port(), STATE_CRASHED, ts);
-        nodesMap.put(nodeId, crashed);
+
+        switch (faultType) {
+            case "CRASH" -> {
+                final SimulationController.NodeView crashed =
+                        new SimulationController.NodeView(node.id(), node.host(), node.port(), STATE_CRASHED, ts);
+                nodesMap.put(nodeId, crashed);
+            }
+            case "NETWORK_PARTITION" -> {
+                partitionedNodes.put(nodeId, Boolean.TRUE);
+                final SimulationController.NodeView partitioned =
+                        new SimulationController.NodeView(node.id(), node.host(), node.port(), STATE_PARTITIONED, ts);
+                nodesMap.put(nodeId, partitioned);
+            }
+            case "LATENCY" -> {
+                final long ms = (latencyMs != null && latencyMs > 0) ? latencyMs : 500L;
+                nodeLatencyMs.put(nodeId, ms);
+                // Node state is unchanged — the node is still alive, only slow
+            }
+            default -> {
+                LOGGER.warn("Unknown faultType '{}' for node '{}', treating as CRASH", faultType, nodeId);
+                final SimulationController.NodeView crashed =
+                        new SimulationController.NodeView(node.id(), node.host(), node.port(), STATE_CRASHED, ts);
+                nodesMap.put(nodeId, crashed);
+            }
+        }
+
         refreshSnapshot();
         wsHandler.broadcast(faultEvent(nodeId, faultType));
     }
@@ -268,7 +307,8 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
 
     /**
      * Fault injection adapter that keeps the orchestrator's node views in
-     * sync with the logical crash state observed by the algorithm.
+     * sync with the logical fault state observed by the algorithm.
+     * Supports crash, network partition, and latency fault types.
      */
     private final class OrchestratorFaultInjectionService implements RicartAgrawalaService.FaultInjectionService {
 
@@ -290,6 +330,16 @@ public final class InMemorySimulationOrchestrator implements SimulationControlle
             nodesMap.put(nodeId, crashed);
             refreshSnapshot();
             wsHandler.broadcast(faultEvent(nodeId, "CRASH"));
+        }
+
+        @Override
+        public boolean isPartitioned(final String nodeId) {
+            return partitionedNodes.containsKey(nodeId);
+        }
+
+        @Override
+        public long getLatencyMs(final String nodeId) {
+            return nodeLatencyMs.getOrDefault(nodeId, 0L);
         }
     }
 }

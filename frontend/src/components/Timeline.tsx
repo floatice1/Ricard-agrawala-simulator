@@ -11,10 +11,11 @@ const DOT_R  = 4.5;
 
 // ── Visual styles per state ────────────────────────────────────────────
 const STATE_S = {
-  RELEASED: { bg: 'none',                    stroke: '#475569', dot: '#475569' },
-  WANTED:   { bg: 'rgba(245,158,11,0.13)',   stroke: '#F59E0B', dot: '#F59E0B' },
-  HELD:     { bg: 'rgba(16,185,129,0.15)',   stroke: '#10B981', dot: '#10B981' },
-  CRASHED:  { bg: 'rgba(239,68,68,0.13)',    stroke: '#EF4444', dot: '#EF4444' },
+  RELEASED:    { bg: 'none',                    stroke: '#475569', dot: '#475569' },
+  WANTED:      { bg: 'rgba(245,158,11,0.13)',   stroke: '#F59E0B', dot: '#F59E0B' },
+  HELD:        { bg: 'rgba(16,185,129,0.15)',   stroke: '#10B981', dot: '#10B981' },
+  CRASHED:     { bg: 'rgba(239,68,68,0.13)',    stroke: '#EF4444', dot: '#EF4444' },
+  PARTITIONED: { bg: 'rgba(139,92,246,0.13)',   stroke: '#8B5CF6', dot: '#8B5CF6' },
 } as const;
 
 type KnownState = keyof typeof STATE_S;
@@ -175,7 +176,7 @@ export const Timeline: React.FC = () => {
       {/* ── Legend ─────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-400 px-1 shrink-0">
         {/* State badges */}
-        {(['WANTED', 'HELD', 'CRASHED'] as const).map(s => (
+        {(['WANTED', 'HELD', 'CRASHED', 'PARTITIONED'] as const).map(s => (
           <span key={s} className="flex items-center gap-1.5">
             <span style={{
               width: 22, height: 6, borderRadius: 3, display: 'inline-block',

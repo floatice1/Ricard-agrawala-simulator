@@ -16,13 +16,15 @@ import type { Message, NodeState } from '../types/simulation.types';
 type NodeData = {
   label: string;
   state: NodeState;
+  hasLatency: boolean;
 };
 
 const stateColor = (state: NodeState) => {
-  if (state === 'RELEASED') return '#6B7280';
-  if (state === 'WANTED') return '#F59E0B';
-  if (state === 'HELD') return '#10B981';
-  return '#EF4444';
+  if (state === 'RELEASED')    return '#6B7280';
+  if (state === 'WANTED')      return '#F59E0B';
+  if (state === 'HELD')        return '#10B981';
+  if (state === 'PARTITIONED') return '#8B5CF6';
+  return '#EF4444';  // CRASHED
 };
 
 const HANDLE_STYLE: React.CSSProperties = {
@@ -65,6 +67,15 @@ const NodeCard: React.FC<{ data: NodeData }> = ({ data }) => {
         <div className="font-semibold">{data.label}</div>
         <div className="flex items-center gap-2">
           {isCrashed ? <span title="CRASHED">⚠️</span> : null}
+          {data.hasLatency ? (
+            <span
+              title="LATENCY injected"
+              className="rounded-md px-1.5 py-0.5 text-xs font-semibold"
+              style={{ background: 'rgba(251,191,36,0.15)', color: '#FBBF24', border: '1px solid rgba(251,191,36,0.4)' }}
+            >
+              ⏱ LAG
+            </span>
+          ) : null}
           <span
             className="rounded-md px-2 py-0.5 text-xs font-semibold"
             style={{ background: `${color}22`, color }}
@@ -104,8 +115,9 @@ const makeEdge = (m: Message): Edge => {
 const toRad = (deg: number) => (deg * Math.PI) / 180;
 
 export const NodeGraph: React.FC = () => {
-  const nodesMap = useSimulationStore((s) => s.nodes);
-  const messages = useSimulationStore((s) => s.messages);
+  const nodesMap      = useSimulationStore((s) => s.nodes);
+  const messages      = useSimulationStore((s) => s.messages);
+  const latencyNodes  = useSimulationStore((s) => s.latencyNodes);
 
   const nodeList = useMemo(() => Array.from(nodesMap.values()), [nodesMap]);
 
@@ -127,10 +139,10 @@ export const NodeGraph: React.FC = () => {
         position: { x, y },
         draggable: false,
         selectable: false,
-        data: { label: n.id, state: n.state } satisfies NodeData
+        data: { label: n.id, state: n.state, hasLatency: latencyNodes.has(n.id) } satisfies NodeData
       };
     });
-  }, [nodeList]);
+  }, [nodeList, latencyNodes]);
 
   const flowEdges: Edge[] = useMemo(() => {
     return messages.map(makeEdge);

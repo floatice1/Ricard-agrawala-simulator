@@ -8,6 +8,7 @@ export type SimulationStoreState = {
   nodes: Map<string, SimulationNode>;
   messages: Message[];
   logs: EventLog[];
+  latencyNodes: Set<string>;
 
   accessToken: string | null;
   refreshToken: string | null;
@@ -36,6 +37,7 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
   nodes: new Map(),
   messages: [],
   logs: [],
+  latencyNodes: new Set(),
   accessToken: null,
   refreshToken: null,
   userId: null,
@@ -115,7 +117,13 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
   },
 
   injectFault: (nodeId, faultType) => {
-    get().updateNodeState(nodeId, 'CRASHED');
+    if (faultType === 'CRASH') {
+      get().updateNodeState(nodeId, 'CRASHED');
+    } else if (faultType === 'NETWORK_PARTITION') {
+      get().updateNodeState(nodeId, 'PARTITIONED');
+    } else if (faultType === 'LATENCY') {
+      set((state) => ({ latencyNodes: new Set(state.latencyNodes).add(nodeId) }));
+    }
     get().appendLog({
       id: genId(),
       nodeId,
@@ -129,7 +137,8 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
     set(() => ({
       nodes: new Map(),
       messages: [],
-      logs: []
+      logs: [],
+      latencyNodes: new Set()
     }));
   },
 

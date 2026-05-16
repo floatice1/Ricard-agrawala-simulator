@@ -1,6 +1,7 @@
 package edu.pswk.ricart.algorithm;
 
 import com.google.protobuf.Empty;
+import edu.pswk.ricart.algorithm.RicartAgrawalaService.FaultInjectionService;
 import edu.pswk.ricart.algorithm.RicartAgrawalaService.NodeClient;
 import edu.pswk.ricart.domain.Node;
 import edu.pswk.ricart.grpc.NodeServiceGrpc;
@@ -17,6 +18,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -40,16 +43,27 @@ public final class GrpcNodeClient implements NodeClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(GrpcNodeClient.class);
     private static final long CHANNEL_SHUTDOWN_TIMEOUT_SECONDS = 5L;
 
+    private final String selfNodeId;
+    private final FaultInjectionService faultService;
+    private final ScheduledExecutorService scheduler;
     private final Map<String, ManagedChannel> channels;
     private final Map<String, NodeServiceGrpc.NodeServiceStub> stubs;
 
     /**
      * Creates a client with one gRPC channel per peer.
      *
-     * @param peers list of peer nodes (host + port used to open channels)
+     * @param self        the local node descriptor (used for self-partition/latency checks)
+     * @param peers       list of peer nodes (host + port used to open channels)
+     * @param faultService fault injection service used to check partition and latency state
      */
-    public GrpcNodeClient(final List<Node> peers) {
+    public GrpcNodeClient(final Node self, final List<Node> peers,
+                          final FaultInjectionService faultService) {
+        Objects.requireNonNull(self, "self must not be null");
         Objects.requireNonNull(peers, "peers must not be null");
+        Objects.requireNonNull(faultService, "faultService must not be null");
+        this.selfNodeId   = self.nodeId();
+        this.faultService = faultService;
+        this.scheduler    = Executors.newScheduledThreadPool(1);
         this.channels = new HashMap<>();
         this.stubs = new HashMap<>();
         for (final Node peer : peers) {
@@ -65,6 +79,11 @@ public final class GrpcNodeClient implements NodeClient {
     /**
      * Sends a REQUEST message asynchronously to the target node over gRPC.
      * The call returns immediately; the server-side ack is ignored.
+     * <p>
+     * The message is silently dropped when either the sender or the target is
+     * network-partitioned. If the sender has an artificial latency configured,
+     * the gRPC call is scheduled after that delay.
+     * </p>
      *
      * @param targetNodeId identifier of the target node
      * @param msg          request payload
@@ -74,6 +93,18 @@ public final class GrpcNodeClient implements NodeClient {
         final NodeServiceGrpc.NodeServiceStub stub = stubs.get(targetNodeId);
         if (stub == null) {
             LOGGER.warn("No gRPC channel for target '{}', dropping REQUEST", targetNodeId);
+            return;
+        }
+        if (faultService.isPartitioned(selfNodeId) || faultService.isPartitioned(targetNodeId)) {
+            LOGGER.debug("REQUEST dropped — partition active: self={} target={}", selfNodeId, targetNodeId);
+            return;
+        }
+        final long delayMs = faultService.getLatencyMs(selfNodeId);
+        if (delayMs > 0) {
+            final Context fork = Context.ROOT.fork();
+            scheduler.schedule(
+                    () -> fork.run(() -> stub.sendRequest(msg, noopObserver("sendRequest", targetNodeId))),
+                    delayMs, TimeUnit.MILLISECONDS);
             return;
         }
         final Context previous = Context.ROOT.attach();
@@ -87,6 +118,11 @@ public final class GrpcNodeClient implements NodeClient {
     /**
      * Sends a REPLY message asynchronously to the target node over gRPC.
      * The call returns immediately; the server-side ack is ignored.
+     * <p>
+     * The message is silently dropped when either the sender or the target is
+     * network-partitioned. If the sender has an artificial latency configured,
+     * the gRPC call is scheduled after that delay.
+     * </p>
      *
      * @param targetNodeId identifier of the target node
      * @param msg          reply payload
@@ -98,6 +134,18 @@ public final class GrpcNodeClient implements NodeClient {
             LOGGER.warn("No gRPC channel for target '{}', dropping REPLY", targetNodeId);
             return;
         }
+        if (faultService.isPartitioned(selfNodeId) || faultService.isPartitioned(targetNodeId)) {
+            LOGGER.debug("REPLY dropped — partition active: self={} target={}", selfNodeId, targetNodeId);
+            return;
+        }
+        final long delayMs = faultService.getLatencyMs(selfNodeId);
+        if (delayMs > 0) {
+            final Context fork = Context.ROOT.fork();
+            scheduler.schedule(
+                    () -> fork.run(() -> stub.sendReply(msg, noopObserver("sendReply", targetNodeId))),
+                    delayMs, TimeUnit.MILLISECONDS);
+            return;
+        }
         final Context previous = Context.ROOT.attach();
         try {
             stub.sendReply(msg, noopObserver("sendReply", targetNodeId));
@@ -107,10 +155,11 @@ public final class GrpcNodeClient implements NodeClient {
     }
 
     /**
-     * Gracefully shuts down all open gRPC channels, waiting up to 5 seconds
-     * each for in-flight calls to complete.
+     * Gracefully shuts down the latency scheduler and all open gRPC channels,
+     * waiting up to 5 seconds each for in-flight calls to complete.
      */
     public void shutdown() {
+        scheduler.shutdownNow();
         channels.values().forEach(ch -> {
             ch.shutdown();
             try {
