@@ -16,9 +16,14 @@ const STATE_S = {
   HELD:        { bg: 'rgba(16,185,129,0.15)',   stroke: '#10B981', dot: '#10B981' },
   CRASHED:     { bg: 'rgba(239,68,68,0.13)',    stroke: '#EF4444', dot: '#EF4444' },
   PARTITIONED: { bg: 'rgba(139,92,246,0.13)',   stroke: '#8B5CF6', dot: '#8B5CF6' },
+  BYZANTINE:   { bg: 'rgba(236,72,153,0.13)',   stroke: '#EC4899', dot: '#EC4899' },
+  CASCADE:     { bg: 'rgba(249,115,22,0.13)',   stroke: '#F97316', dot: '#F97316' },
 } as const;
 
 type KnownState = keyof typeof STATE_S;
+
+const resolveState = (state: string): KnownState =>
+  (state in STATE_S ? state : 'CRASHED') as KnownState;
 
 const MSG_S = {
   REQUEST: { color: '#F59E0B', dash: '5 3' },
@@ -211,7 +216,7 @@ export const Timeline: React.FC = () => {
       {/* ── Legend ─────────────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-400 px-1 shrink-0">
         {/* State badges */}
-        {(['WANTED', 'HELD', 'CRASHED', 'PARTITIONED'] as const).map(s => (
+        {(['WANTED', 'HELD', 'CRASHED', 'PARTITIONED', 'BYZANTINE', 'CASCADE'] as const).map(s => (
           <span key={s} className="flex items-center gap-1.5">
             <span style={{
               width: 22, height: 6, borderRadius: 3, display: 'inline-block',
@@ -295,7 +300,7 @@ export const Timeline: React.FC = () => {
 
           {/* ── State interval bands ───────────────────────────── */}
           {intervals.map((iv, i) => {
-            const sc  = STATE_S[iv.state];
+            const sc  = STATE_S[resolveState(iv.state)];
             const x1  = xScale(iv.fromTs);
             const x2  = xScale(iv.toTs);
             const cy  = lineY(iv.nodeId);

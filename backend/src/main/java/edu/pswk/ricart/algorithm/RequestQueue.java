@@ -45,6 +45,14 @@ public final class RequestQueue {
     }
 
     /**
+     * Discards all deferred requests without sending replies.
+     * Used when a node is recovered and its pending state must be reset.
+     */
+    public void clear() {
+        deque.clear();
+    }
+
+    /**
      * Removes all currently queued requests and returns them in the order in
      * which they were originally enqueued.
      * <p>

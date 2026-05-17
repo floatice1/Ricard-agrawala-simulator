@@ -77,6 +77,11 @@ public class RicartAgrawalaServiceTest {
             public long getLatencyMs(final String nodeId) {
                 return 0L;
             }
+
+            @Override
+            public boolean isByzantine(final String nodeId) {
+                return false;
+            }
         };
 
         final SimulationEventPort noopPort = new SimulationEventPort() {

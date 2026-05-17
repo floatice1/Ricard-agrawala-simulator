@@ -172,6 +172,23 @@ public final class RicartAgrawalaService {
     }
 
     /**
+     * Resets the node to the RELEASED state. Cancels all pending reply futures,
+     * clears the deferred-request queue, and resets the internal state machine.
+     * Called when a node is administratively recovered from a fault.
+     */
+    public void reset() {
+        stateLock.lock();
+        try {
+            currentState = new NodeState.Released("recovered");
+            deferredQueue.clear();
+            pendingReplies.forEach((id, f) -> f.cancel(true));
+            pendingReplies.clear();
+        } finally {
+            stateLock.unlock();
+        }
+    }
+
+    /**
      * Executes the REQUEST phase and, on success, enters the HELD state.
      * Blocks the calling thread until all non-faulty peers reply or
      * the reply timeout elapses.
@@ -234,6 +251,11 @@ public final class RicartAgrawalaService {
                 LOGGER.warn("Timeout or failure waiting for replies in node {}", nodeId, ex);
             } finally {
                 awaitingReplies.forEach(pendingReplies::remove);
+            }
+
+            // If a fault was injected while waiting for replies, abort — never enter HELD.
+            if (faultState.isCrashed(nodeId)) {
+                return;
             }
 
             stateLock.lock();
@@ -305,7 +327,10 @@ public final class RicartAgrawalaService {
                 clock.update(timestamp);
                 final NodeState stateSnapshot = currentState;
 
-                if (stateSnapshot instanceof NodeState.Held) {
+                if (faultState.isByzantine(nodeId)) {
+                    // Byzantine node replies immediately to every request, violating mutual exclusion
+                    shouldDefer = false;
+                } else if (stateSnapshot instanceof NodeState.Held) {
                     shouldDefer = true;
                 } else if (stateSnapshot instanceof NodeState.Wanted wantedState) {
                     shouldDefer = compareRequest(wantedState.timestamp(), nodeId, timestamp, fromNodeId) < 0;

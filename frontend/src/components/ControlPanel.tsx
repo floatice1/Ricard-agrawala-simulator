@@ -12,7 +12,7 @@ export type ControlPanelProps = {
 };
 
 const MIN_NODES = 2;
-const MAX_NODES = 6;
+const MAX_NODES = 10;
 
 const MIN_CS_SECONDS = 1;
 const MAX_CS_SECONDS = 10;
@@ -35,7 +35,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({ apiBaseUrl, accessTo
   const [faultType, setFaultType] = useState<FaultType>('CRASH');
   const [latencyMs, setLatencyMs] = useState<number>(500);
 
-  const { start, requestCs, reset, configure, loading, error } = useSimulationControls(apiBaseUrl, accessToken);
+  const { start, requestCs, reset, configure, recoverNode, loading, error } = useSimulationControls(apiBaseUrl, accessToken);
   const { inject, loading: faultLoading, error: faultError } = useFaultInjection(apiBaseUrl, accessToken);
 
   return (
@@ -155,6 +155,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({ apiBaseUrl, accessTo
                   <option value="CRASH">CRASH</option>
                   <option value="NETWORK_PARTITION">NETWORK_PARTITION</option>
                   <option value="LATENCY">LATENCY</option>
+                  <option value="BYZANTINE">BYZANTINE</option>
+                  <option value="CASCADE">CASCADE</option>
+                  <option value="RECOVER">RECOVER</option>
                 </select>
                 {faultType === 'LATENCY' ? (
                   <input
@@ -167,11 +170,17 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({ apiBaseUrl, accessTo
                 ) : null}
                 <button
                   type="button"
-                  disabled={faultLoading || !faultNodeId}
-                  onClick={() => void inject(faultNodeId, faultType, faultType === 'LATENCY' ? latencyMs : undefined)}
+                  disabled={faultLoading || loading || !faultNodeId}
+                  onClick={() => {
+                    if (faultType === 'RECOVER') {
+                      void recoverNode(faultNodeId);
+                    } else {
+                      void inject(faultNodeId, faultType, faultType === 'LATENCY' ? latencyMs : undefined);
+                    }
+                  }}
                   className="rounded-md border border-slate-600/70 bg-slate-900/30 px-2.5 py-1 text-[12px] hover:border-slate-500 disabled:opacity-50"
                 >
-                  Wstrzyknij
+                  {faultType === 'RECOVER' ? 'Recover' : 'Wstrzyknij'}
                 </button>
               </div>
               {faultError ? (

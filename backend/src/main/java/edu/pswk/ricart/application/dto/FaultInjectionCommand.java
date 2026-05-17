@@ -1,5 +1,8 @@
 package edu.pswk.ricart.application.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+
 /**
  * Command to inject a fault into a specific node.
  *
@@ -7,4 +10,8 @@ package edu.pswk.ricart.application.dto;
  * @param faultType fault type: "CRASH", "NETWORK_PARTITION", or "LATENCY"
  * @param latencyMs artificial send delay in milliseconds (only used for LATENCY faults)
  */
-public record FaultInjectionCommand(String nodeId, String faultType, Integer latencyMs) {}
+public record FaultInjectionCommand(
+        @NotBlank String nodeId,
+        @NotBlank String faultType,
+        @Positive Integer latencyMs
+) {}

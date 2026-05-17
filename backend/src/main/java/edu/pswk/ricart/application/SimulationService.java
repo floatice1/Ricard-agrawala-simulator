@@ -21,10 +21,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
+import edu.pswk.ricart.domain.event.MessageDispatched;
+import edu.pswk.ricart.domain.event.NodeStateChanged;
+import edu.pswk.ricart.domain.event.RequestTimedOut;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
@@ -52,6 +57,13 @@ public class SimulationService implements SimulationOrchestrator {
     private static final int    BASE_PORT       = 9001;
     private static final long   MIN_CS_DURATION = 100L;
 
+    private static final Set<String> FAULT_STATES =
+            Set.of("CRASHED", "PARTITIONED", "BYZANTINE", "CASCADE");
+
+    private boolean isFaultState(final String state) {
+        return FAULT_STATES.contains(state);
+    }
+
     private final SimulationEventPort eventPort;
     private final GrpcInfrastructureManager grpcManager;
     private final SimulationWebSocketHandler wsHandler;
@@ -62,6 +74,7 @@ public class SimulationService implements SimulationOrchestrator {
     private final ConcurrentMap<String, NodeGrpcEndpoint>    nodeEndpoints    = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Boolean>             partitionedNodes = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Long>                nodeLatencyMs    = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Boolean>             byzantineNodes   = new ConcurrentHashMap<>();
     private final AtomicLong lamportClock = new AtomicLong(0);
     private final AtomicLong csDurationMs;
     private final AtomicLong replyTimeoutMs;
@@ -109,6 +122,7 @@ public class SimulationService implements SimulationOrchestrator {
         nodeEndpoints.clear();
         partitionedNodes.clear();
         nodeLatencyMs.clear();
+        byzantineNodes.clear();
 
         final List<Node> descriptors = IntStream.rangeClosed(1, nodeCount)
                 .mapToObj(i -> new Node("node-" + i, DEFAULT_HOST, BASE_PORT + i - 1,
@@ -120,13 +134,38 @@ public class SimulationService implements SimulationOrchestrator {
                     new NodeView(d.nodeId(), d.host(), d.port(), "RELEASED", 0L));
         }
 
+        // Wrap eventPort so every algorithm state transition also updates nodesMap,
+        // unless the node is already in a fault state (CRASHED/PARTITIONED/BYZANTINE/CASCADE).
+        final SimulationEventPort wrappedPort = new SimulationEventPort() {
+            @Override
+            public void onStateChanged(final NodeStateChanged e) {
+                final NodeView existing = nodesMap.get(e.nodeId());
+                if (existing != null && !isFaultState(existing.state())) {
+                    nodesMap.put(e.nodeId(),
+                            new NodeView(existing.id(), existing.host(), existing.port(),
+                                    e.to(), e.lamportClock()));
+                }
+                eventPort.onStateChanged(e);
+            }
+
+            @Override
+            public void onMessageDispatched(final MessageDispatched e) {
+                eventPort.onMessageDispatched(e);
+            }
+
+            @Override
+            public void onRequestTimedOut(final RequestTimedOut e) {
+                eventPort.onRequestTimedOut(e);
+            }
+        };
+
         for (Node self : descriptors) {
             final List<Node> peers = descriptors.stream()
                     .filter(n -> !n.nodeId().equals(self.nodeId()))
                     .toList();
 
             final OrchestratorFaultState faultState = new OrchestratorFaultState(
-                    nodesMap, partitionedNodes, nodeLatencyMs, lamportClock, this);
+                    nodesMap, partitionedNodes, nodeLatencyMs, byzantineNodes, lamportClock, this);
 
             final GrpcNodeTransport transport = grpcManager.createTransport(self, peers, faultState);
 
@@ -135,7 +174,7 @@ public class SimulationService implements SimulationOrchestrator {
                     new LamportClock(),
                     new RequestQueue(),
                     transport,
-                    eventPort,
+                    wrappedPort,
                     faultState,
                     replyTimeoutMs.get(),
                     csDurationMs.get()
@@ -179,6 +218,7 @@ public class SimulationService implements SimulationOrchestrator {
         nodeEndpoints.clear();
         partitionedNodes.clear();
         nodeLatencyMs.clear();
+        byzantineNodes.clear();
         final SimulationSnapshot snapshot = emptySnapshot();
         snapshotRef.set(snapshot);
         wsHandler.broadcastSnapshot(snapshot);
@@ -208,6 +248,34 @@ public class SimulationService implements SimulationOrchestrator {
                                 ? command.latencyMs() : 500L;
                 nodeLatencyMs.put(command.nodeId(), ms);
             }
+            case "BYZANTINE" -> {
+                byzantineNodes.put(command.nodeId(), Boolean.TRUE);
+                nodesMap.put(command.nodeId(),
+                        new NodeView(node.id(), node.host(), node.port(), "BYZANTINE", ts));
+            }
+            case "CASCADE" -> {
+                // Mark the target node as CASCADE (distinct from plain CRASH)
+                nodesMap.put(command.nodeId(),
+                        new NodeView(node.id(), node.host(), node.port(), "CASCADE", ts));
+                refreshAndPublishFault(command.nodeId(), "CASCADE");
+                // After 1.5 s cascade to all nodes currently in WANTED state
+                final String cascadeSource = command.nodeId();
+                executor.submit(() -> {
+                    try {
+                        Thread.sleep(1500L);
+                    } catch (final InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    nodesMap.forEach((id, nv) -> {
+                        if ("WANTED".equals(nv.state()) && !id.equals(cascadeSource)) {
+                            final long cTs = lamportClock.incrementAndGet();
+                            nodesMap.put(id, new NodeView(nv.id(), nv.host(), nv.port(), "CRASHED", cTs));
+                            refreshAndPublishFault(id, "CRASH");
+                        }
+                    });
+                });
+                return; // refreshAndPublishFault already called above
+            }
             default -> {
                 LOGGER.warn("Unknown faultType '{}' for node '{}', treating as CRASH",
                         command.faultType(), command.nodeId());
@@ -217,6 +285,27 @@ public class SimulationService implements SimulationOrchestrator {
         }
 
         refreshAndPublishFault(command.nodeId(), command.faultType());
+    }
+
+    @Override
+    public void recoverNode(final String nodeId) {
+        Objects.requireNonNull(nodeId, "nodeId must not be null");
+        final NodeView node = nodesMap.get(nodeId);
+        if (node == null) {
+            return;
+        }
+        partitionedNodes.remove(nodeId);
+        nodeLatencyMs.remove(nodeId);
+        byzantineNodes.remove(nodeId);
+        final RicartAgrawalaService svc = nodeServices.get(nodeId);
+        if (svc != null) {
+            svc.reset();
+        }
+        final long ts = lamportClock.incrementAndGet();
+        nodesMap.put(nodeId, new NodeView(node.id(), node.host(), node.port(), "RELEASED", ts));
+        snapshotRef.set(buildSnapshot());
+        wsHandler.broadcast(
+                "{\"type\":\"FAULT_INJECTED\",\"nodeId\":\"%s\",\"faultType\":\"RECOVERED\"}".formatted(nodeId));
     }
 
     @Override

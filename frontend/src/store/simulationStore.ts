@@ -28,12 +28,17 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
   latencyNodes: new Set(),
 
   updateNodeState: (nodeId, to, lamportClock) => {
+    const FAULT_STATES = new Set<string>(['CRASHED', 'PARTITIONED', 'BYZANTINE', 'CASCADE']);
     set((state) => {
       const next = new Map(state.nodes);
       const existing = next.get(nodeId);
       if (!existing) {
         next.set(nodeId, { id: nodeId, host: 'localhost', port: 0, state: to, lamportClock: lamportClock ?? 0 });
         return { nodes: next };
+      }
+      // Don't overwrite a fault state with an algorithm state transition
+      if (FAULT_STATES.has(existing.state)) {
+        return {};
       }
       next.set(nodeId, { ...existing, state: to, lamportClock: lamportClock ?? existing.lamportClock });
       return { nodes: next };
@@ -69,6 +74,18 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
       get().updateNodeState(nodeId, 'PARTITIONED');
     } else if (faultType === 'LATENCY') {
       set((state) => ({ latencyNodes: new Set(state.latencyNodes).add(nodeId) }));
+    } else if (faultType === 'BYZANTINE') {
+      get().updateNodeState(nodeId, 'BYZANTINE');
+    } else if (faultType === 'CASCADE') {
+      get().updateNodeState(nodeId, 'CASCADE');
+    } else if (faultType === 'RECOVERED') {
+      // Bypass the fault-state guard by writing directly so RELEASED always wins
+      set((state) => {
+        const next = new Map(state.nodes);
+        const existing = next.get(nodeId);
+        if (existing) next.set(nodeId, { ...existing, state: 'RELEASED' });
+        return { nodes: next, latencyNodes: new Set([...state.latencyNodes].filter((n) => n !== nodeId)) };
+      });
     }
     get().appendLog({
       id: genId(),

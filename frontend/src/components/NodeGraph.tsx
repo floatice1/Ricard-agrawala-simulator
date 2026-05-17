@@ -24,6 +24,8 @@ const stateColor = (state: NodeState) => {
   if (state === 'WANTED')      return '#F59E0B';
   if (state === 'HELD')        return '#10B981';
   if (state === 'PARTITIONED') return '#8B5CF6';
+  if (state === 'BYZANTINE')   return '#EC4899';  // pink
+  if (state === 'CASCADE')     return '#F97316';  // orange
   return '#EF4444';  // CRASHED
 };
 
@@ -42,6 +44,8 @@ const NodeCard: React.FC<{ data: NodeData }> = ({ data }) => {
   const isWanted = data.state === 'WANTED';
   const isHeld = data.state === 'HELD';
   const isCrashed = data.state === 'CRASHED';
+  const isByzantine = data.state === 'BYZANTINE';
+  const isCascade = data.state === 'CASCADE';
 
   return (
     <div
@@ -67,6 +71,8 @@ const NodeCard: React.FC<{ data: NodeData }> = ({ data }) => {
         <div className="font-semibold">{data.label}</div>
         <div className="flex items-center gap-2">
           {isCrashed ? <span title="CRASHED">⚠️</span> : null}
+          {isByzantine ? <span title="BYZANTINE">⚡</span> : null}
+          {isCascade ? <span title="CASCADE">⛓</span> : null}
           {data.hasLatency ? (
             <span
               title="LATENCY injected"

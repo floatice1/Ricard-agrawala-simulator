@@ -17,5 +17,13 @@ public interface UserCredentialsRepository extends JpaRepository<UserCredentials
      * @return credentials if present
      */
     Optional<UserCredentials> findByUsername(String username);
+
+    /**
+     * Finds user credentials by the one-time email verification token.
+     *
+     * @param token verification token
+     * @return credentials if present
+     */
+    Optional<UserCredentials> findByVerificationToken(String token);
 }
 

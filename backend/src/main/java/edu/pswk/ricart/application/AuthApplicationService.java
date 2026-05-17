@@ -34,6 +34,7 @@ public class AuthApplicationService {
     private final UserCredentialsRepository userCredentialsRepository;
     private final PasswordEncoder passwordEncoder;
     private final TotpSecretCryptoService totpSecretCryptoService;
+    private final MailService mailService;
 
     /**
      * Creates the service wiring in all required dependencies.
@@ -43,19 +44,22 @@ public class AuthApplicationService {
      * @param userCredentialsRepository   persistence port for user credentials
      * @param passwordEncoder             BCrypt encoder
      * @param totpSecretCryptoService     AES-GCM encryption for TOTP secrets
+     * @param mailService                 mail port for sending verification emails
      */
     public AuthApplicationService(
             final TotpService totpService,
             final JwtService jwtService,
             final UserCredentialsRepository userCredentialsRepository,
             final PasswordEncoder passwordEncoder,
-            final TotpSecretCryptoService totpSecretCryptoService
+            final TotpSecretCryptoService totpSecretCryptoService,
+            final MailService mailService
     ) {
         this.totpService                = Objects.requireNonNull(totpService);
         this.jwtService                 = Objects.requireNonNull(jwtService);
         this.userCredentialsRepository  = Objects.requireNonNull(userCredentialsRepository);
         this.passwordEncoder            = Objects.requireNonNull(passwordEncoder);
         this.totpSecretCryptoService    = Objects.requireNonNull(totpSecretCryptoService);
+        this.mailService                = Objects.requireNonNull(mailService);
     }
 
     /**
@@ -80,14 +84,24 @@ public class AuthApplicationService {
         final String role            = (command.role() == null || command.role().isBlank())
                                        ? DEFAULT_ROLE : command.role();
 
+        final boolean hasEmail = command.email() != null && !command.email().isBlank();
+        final String verificationToken = hasEmail ? UUID.randomUUID().toString() : null;
+
         userCredentialsRepository.save(new UserCredentials(
                 UUID.randomUUID(),
                 command.username(),
                 passwordHash,
                 encryptedSecret,
                 role,
+                command.email(),
+                !hasEmail,
+                verificationToken,
                 Instant.now()
         ));
+
+        if (hasEmail) {
+            mailService.sendVerificationEmail(command.email(), command.username(), verificationToken);
+        }
 
         return new RegisterResponse(totpService.generateQrCodeUrl(secret, command.username()));
     }
@@ -110,6 +124,10 @@ public class AuthApplicationService {
 
         if (!passwordEncoder.matches(command.password(), creds.getPasswordHash())) {
             throw new IllegalArgumentException("Invalid credentials");
+        }
+
+        if (!creds.isEmailVerified()) {
+            throw new IllegalArgumentException("Email address not yet verified. Check your inbox.");
         }
 
         final String tempToken = jwtService.generateTempToken(creds.getUsername(), creds.getRole());
@@ -146,6 +164,23 @@ public class AuthApplicationService {
                 jwtService.generateAccessToken(creds.getUsername(), creds.getRole()),
                 jwtService.generateRefreshToken(creds.getUsername(), creds.getRole())
         );
+    }
+
+    /**
+     * Verifies an email address using the one-time token sent during registration.
+     *
+     * @param token one-time verification token
+     * @throws IllegalArgumentException if the token is unknown or already consumed
+     */
+    public void verifyEmail(final String token) {
+        if (token == null || token.isBlank()) {
+            throw new IllegalArgumentException("Verification token must not be blank");
+        }
+        final UserCredentials creds = userCredentialsRepository
+                .findByVerificationToken(token)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid or expired verification token"));
+        creds.markEmailVerified();
+        userCredentialsRepository.save(creds);
     }
 
     /**

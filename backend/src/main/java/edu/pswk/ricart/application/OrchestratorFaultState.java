@@ -20,6 +20,7 @@ final class OrchestratorFaultState implements NodeFaultState {
     private final ConcurrentMap<String, NodeView> nodesMap;
     private final ConcurrentMap<String, Boolean>  partitionedNodes;
     private final ConcurrentMap<String, Long>     nodeLatencyMs;
+    private final ConcurrentMap<String, Boolean>  byzantineNodes;
     private final AtomicLong                      lamportClock;
     private final SimulationService               orchestrator;
 
@@ -27,12 +28,14 @@ final class OrchestratorFaultState implements NodeFaultState {
             final ConcurrentMap<String, NodeView> nodesMap,
             final ConcurrentMap<String, Boolean>  partitionedNodes,
             final ConcurrentMap<String, Long>     nodeLatencyMs,
+            final ConcurrentMap<String, Boolean>  byzantineNodes,
             final AtomicLong                      lamportClock,
             final SimulationService               orchestrator
     ) {
         this.nodesMap        = nodesMap;
         this.partitionedNodes = partitionedNodes;
         this.nodeLatencyMs   = nodeLatencyMs;
+        this.byzantineNodes  = byzantineNodes;
         this.lamportClock    = lamportClock;
         this.orchestrator    = orchestrator;
     }
@@ -40,7 +43,7 @@ final class OrchestratorFaultState implements NodeFaultState {
     @Override
     public boolean isCrashed(final String nodeId) {
         final NodeView view = nodesMap.get(nodeId);
-        return view != null && STATE_CRASHED.equals(view.state());
+        return view != null && (STATE_CRASHED.equals(view.state()) || "CASCADE".equals(view.state()));
     }
 
     @Override
@@ -62,5 +65,10 @@ final class OrchestratorFaultState implements NodeFaultState {
     @Override
     public long getLatencyMs(final String nodeId) {
         return nodeLatencyMs.getOrDefault(nodeId, 0L);
+    }
+
+    @Override
+    public boolean isByzantine(final String nodeId) {
+        return byzantineNodes.containsKey(nodeId);
     }
 }

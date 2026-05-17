@@ -62,5 +62,17 @@ export const useSimulationControls = (apiBaseUrl: string, accessToken: string) =
     }
   };
 
-  return { start, requestCs, reset, configure, loading, error };
+  const recoverNode = async (nodeId: string) => {
+    setError(null);
+    setLoading(true);
+    try {
+      await client.post(`/api/simulation/node/${encodeURIComponent(nodeId)}/recover`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to recover node');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return { start, requestCs, reset, configure, recoverNode, loading, error };
 };

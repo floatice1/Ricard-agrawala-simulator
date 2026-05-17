@@ -8,6 +8,8 @@ import edu.pswk.ricart.application.dto.StartSimulationCommand;
 import edu.pswk.ricart.infrastructure.persistence.EventLog;
 import edu.pswk.ricart.infrastructure.persistence.EventLogRepository;
 import edu.pswk.ricart.shared.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -31,6 +33,7 @@ import java.util.Optional;
  * delegates to {@link SimulationOrchestrator}, and wraps the result in
  * {@link ApiResponse}. No business logic lives here.
  */
+@Tag(name = "Simulation", description = "Ricart-Agrawala simulation lifecycle, node control, fault injection, and audit logs")
 @RestController
 @RequestMapping("/api")
 public class SimulationController {
@@ -67,7 +70,7 @@ public class SimulationController {
      */
     @PostMapping("/simulation/start")
     public ResponseEntity<ApiResponse<Map<String, Object>>> start(
-            @RequestBody final StartSimulationCommand command,
+            @Valid @RequestBody final StartSimulationCommand command,
             @RequestParam(name = "requestId", required = false) final String requestId
     ) {
         orchestrator.startSimulation(command);
@@ -91,7 +94,7 @@ public class SimulationController {
      */
     @PostMapping("/simulation/config")
     public ResponseEntity<ApiResponse<Map<String, Object>>> configure(
-            @RequestBody final SimulationConfigCommand command,
+            @Valid @RequestBody final SimulationConfigCommand command,
             @RequestParam(name = "requestId", required = false) final String requestId
     ) {
         orchestrator.configure(command);
@@ -116,12 +119,24 @@ public class SimulationController {
     }
 
     /**
+     * Recovers a previously faulted node, resetting it to RELEASED state.
+     */
+    @PostMapping("/simulation/node/{nodeId}/recover")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> recoverNode(
+            @PathVariable("nodeId") final String nodeId,
+            @RequestParam(name = "requestId", required = false) final String requestId
+    ) {
+        orchestrator.recoverNode(nodeId);
+        return ResponseEntity.ok(ApiResponse.of(Map.of("status", "recovered"), requestIdOrFallback(requestId)));
+    }
+
+    /**
      * Injects a fault into a node. Admin-only.
      */
     @PostMapping("/admin/fault-inject")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> injectFault(
-            @RequestBody final FaultInjectionCommand command,
+            @Valid @RequestBody final FaultInjectionCommand command,
             @RequestParam(name = "requestId", required = false) final String requestId
     ) {
         orchestrator.injectFault(command);

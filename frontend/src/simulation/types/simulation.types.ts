@@ -1,6 +1,6 @@
-export type NodeState = 'RELEASED' | 'WANTED' | 'HELD' | 'CRASHED' | 'PARTITIONED';
+export type NodeState = 'RELEASED' | 'WANTED' | 'HELD' | 'CRASHED' | 'PARTITIONED' | 'BYZANTINE' | 'CASCADE';
 
-export type FaultType = 'CRASH' | 'NETWORK_PARTITION' | 'LATENCY';
+export type FaultType = 'CRASH' | 'NETWORK_PARTITION' | 'LATENCY' | 'BYZANTINE' | 'CASCADE' | 'RECOVER';
 
 export type SimulationNode = {
   id: string;

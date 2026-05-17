@@ -41,4 +41,14 @@ public interface NodeFaultState {
      * @return delay in milliseconds, or {@code 0} if no latency is configured
      */
     long getLatencyMs(String nodeId);
+
+    /**
+     * Returns {@code true} if the node is in Byzantine mode. A Byzantine node
+     * immediately replies to every incoming REQUEST without enforcing mutual
+     * exclusion, simulating a faulty/malicious process.
+     *
+     * @param nodeId node identifier
+     * @return {@code true} if Byzantine
+     */
+    boolean isByzantine(String nodeId);
 }

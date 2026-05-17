@@ -51,4 +51,11 @@ public interface SimulationOrchestrator {
      * @param command command carrying the new configuration values
      */
     void configure(SimulationConfigCommand command);
+
+    /**
+     * Recovers a previously faulted node, resetting it to RELEASED state.
+     *
+     * @param nodeId identifier of the node to recover
+     */
+    void recoverNode(String nodeId);
 }
