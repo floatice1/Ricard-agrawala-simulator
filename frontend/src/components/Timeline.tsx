@@ -59,7 +59,7 @@ export const Timeline: React.FC = () => {
     const ids = new Set<string>();
     nodesMap.forEach((_, k) => ids.add(k));
     items.forEach(e => {
-      if (e.nodeId) ids.add(e.nodeId);
+      if (e.nodeId && e.nodeId !== 'SYSTEM') ids.add(e.nodeId);
       const { from, to } = e.d as { from?: string; to?: string };
       if (typeof from === 'string' && from.includes('-')) ids.add(from);
       if (typeof to   === 'string' && to.includes('-'))   ids.add(to);
@@ -68,15 +68,18 @@ export const Timeline: React.FC = () => {
     return [...ids].sort((a, b) => toNum(a) - toNum(b));
   }, [items, nodesMap]);
 
-  // ── Max Lamport timestamp ─────────────────────────────────────────
-  const maxTs = useMemo(() => {
-    let m = 8;
-    items.forEach(e => {
-      const ts = (e.d.timestamp ?? e.d.lamportTs) as number | undefined;
-      if (typeof ts === 'number' && ts > m) m = ts;
-    });
+  // ── Event-index helpers ───────────────────────────────────────────
+  // x-axis = ordinal position of each event in the received stream.
+  // Every event gets an equally-spaced slot, so fast gRPC handshakes
+  // are just as readable as long CS hold periods, and causal ordering
+  // is always preserved (events arrive in the order they were broadcast).
+  const itemIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    items.forEach((e, i) => m.set(e.id, i));
     return m;
   }, [items]);
+
+  const maxIdx = Math.max(items.length - 1, 8);
 
   // ── State intervals (data only, no pixel coords) ──────────────────
   type Interval = { nodeId: string; state: KnownState; fromTs: number; toTs: number };
@@ -86,7 +89,7 @@ export const Timeline: React.FC = () => {
       .map(e => ({
         nodeId: e.nodeId,
         to:     (e.d.to as KnownState) ?? 'RELEASED',
-        ts:     (e.d.timestamp as number) ?? 0,
+        ts:     itemIndex.get(e.id) ?? 0,
       }))
       .sort((a, b) => a.ts - b.ts);
 
@@ -102,53 +105,85 @@ export const Timeline: React.FC = () => {
       cur[ch.nodeId] = { state: ch.to, ts: ch.ts };
     });
     Object.entries(cur).forEach(([nodeId, { state, ts }]) => {
-      if (state !== 'RELEASED') out.push({ nodeId, state, fromTs: ts, toTs: maxTs + 3 });
+      if (state !== 'RELEASED') out.push({ nodeId, state, fromTs: ts, toTs: maxIdx + 2 });
     });
     return out;
-  }, [items, nodeIds, maxTs]);
+  }, [items, nodeIds, maxIdx, itemIndex]);
 
   // ── Message arrows ────────────────────────────────────────────────
-  type Arrow = { from: string; to: string; kind: 'REQUEST' | 'REPLY'; ts: number };
-  const arrows = useMemo<Arrow[]>(() =>
-    items
-      .filter(e => e.eventType === 'MESSAGE_SENT')
-      .map(e => ({
-        from: e.d.from as string,
-        to:   e.d.to   as string,
-        kind: e.d.msgType as 'REQUEST' | 'REPLY',
-        ts:   e.d.lamportTs as number,
-      }))
-      .filter(a => nodeIds.includes(a.from) && nodeIds.includes(a.to) && a.from !== a.to),
-    [items, nodeIds]);
+  // sendTs / recvTs are event indices.
+  // REQUEST(A→B) arrival = index of first REPLY(B→A) received after request.
+  // REPLY(B→A)   arrival = index of first HELD event on A received after reply.
+  type Arrow = { from: string; to: string; kind: 'REQUEST' | 'REPLY'; sendTs: number; recvTs: number };
+  const arrows = useMemo<Arrow[]>(() => {
+    const msgSents     = items.filter(e => e.eventType === 'MESSAGE_SENT');
+    const stateChanges = items.filter(e => e.eventType === 'STATE_CHANGE');
+
+    const sortedReplies = [...msgSents]
+      .filter(e => e.d.msgType === 'REPLY')
+      .sort((a, b) => (itemIndex.get(a.id) ?? 0) - (itemIndex.get(b.id) ?? 0));
+
+    const sortedHeld = [...stateChanges]
+      .filter(e => (e.d.to as string) === 'HELD')
+      .sort((a, b) => (itemIndex.get(a.id) ?? 0) - (itemIndex.get(b.id) ?? 0));
+
+    return msgSents
+      .map(e => {
+        const from       = e.d.from as string;
+        const to         = e.d.to   as string;
+        const kind       = e.d.msgType as 'REQUEST' | 'REPLY';
+        const sendIdx    = itemIndex.get(e.id) ?? 0;
+        let recvTs: number;
+        if (kind === 'REQUEST') {
+          const reply = sortedReplies.find(r =>
+            r.d.from === to && r.d.to === from &&
+            (itemIndex.get(r.id) ?? 0) > sendIdx
+          );
+          recvTs = reply
+            ? Math.max(sendIdx + 1, itemIndex.get(reply.id) ?? sendIdx + 2)
+            : sendIdx + 2;
+        } else {
+          const held = sortedHeld.find(s =>
+            s.nodeId === to &&
+            (itemIndex.get(s.id) ?? 0) > sendIdx
+          );
+          recvTs = held
+            ? Math.max(sendIdx + 1, itemIndex.get(held.id) ?? sendIdx + 2)
+            : sendIdx + 2;
+        }
+
+        return { from, to, kind, sendTs: sendIdx, recvTs };
+      })
+      .filter(a => nodeIds.includes(a.from) && nodeIds.includes(a.to) && a.from !== a.to);
+  }, [items, nodeIds, itemIndex]);
 
   // ── State transition dots ─────────────────────────────────────────
-  type Dot = { nodeId: string; from: KnownState; to: KnownState; ts: number };
+  type Dot = { nodeId: string; from: KnownState; to: KnownState; ts: number; lamport: number };
   const dots = useMemo<Dot[]>(() =>
     items
       .filter(e => e.eventType === 'STATE_CHANGE')
       .map(e => ({
-        nodeId: e.nodeId,
-        from:   (e.d.from as KnownState) ?? 'RELEASED',
-        to:     (e.d.to   as KnownState) ?? 'RELEASED',
-        ts:     (e.d.timestamp as number) ?? 0,
+        nodeId:  e.nodeId,
+        from:    (e.d.from as KnownState) ?? 'RELEASED',
+        to:      (e.d.to   as KnownState) ?? 'RELEASED',
+        ts:      itemIndex.get(e.id) ?? 0,
+        lamport: (e.d.timestamp as number) ?? 0,
       })),
-    [items]);
+    [items, itemIndex]);
 
   // ── Axis ticks ────────────────────────────────────────────────────
   const ticks = useMemo(() => {
-    const step = maxTs <= 14 ? 2 : maxTs <= 36 ? 4 : 8;
+    const step = maxIdx <= 20 ? 2 : maxIdx <= 50 ? 5 : 10;
     const arr: number[] = [];
-    for (let t = 0; t <= maxTs + 2; t += step) arr.push(t);
+    for (let t = 0; t <= maxIdx + 2; t += step) arr.push(t);
     return arr;
-  }, [maxTs]);
+  }, [maxIdx]);
 
   // ── Pixel helpers (recalculated each render — cheap arithmetic) ───
   const drawW  = w - LEFT_W - R_PAD;
-  const xScale = (ts: number) => LEFT_W + (ts / (maxTs + 3)) * drawW;
+  const xScale = (idx: number) => LEFT_W + (idx / (maxIdx + 2)) * drawW;
   const laneTop = (id: string) => T_PAD + nodeIds.indexOf(id) * LANE_H;
   const lineY   = (id: string) => laneTop(id) + LANE_H / 2;
-  // Arrow tip offset = 1 Lamport unit in pixels (clamped to a sensible range)
-  const msgDx  = Math.min(Math.max(14, drawW / (maxTs + 3)), 32);
 
   const axisY = T_PAD + nodeIds.length * LANE_H;
   const svgH  = axisY + AXIS_H;
@@ -270,7 +305,7 @@ export const Timeline: React.FC = () => {
               <g key={`iv-${i}`} style={{ cursor: 'default' }}
                 onMouseMove={e => showTip(e, iv.nodeId, [
                   `State: ${iv.state}`,
-                  `From ts ${iv.fromTs} → ${iv.toTs === maxTs + 3 ? 'now' : iv.toTs}`,
+                  `#${iv.fromTs} → ${iv.toTs >= maxIdx + 1 ? 'now' : `#${iv.toTs}`}`,
                 ])}
                 onMouseLeave={() => setTip(null)}
               >
@@ -287,8 +322,8 @@ export const Timeline: React.FC = () => {
 
           {/* ── Message arrows ─────────────────────────────────── */}
           {arrows.map((a, i) => {
-            const sx = xScale(a.ts);
-            const ex = sx + msgDx;
+            const sx = xScale(a.sendTs);
+            const ex = xScale(a.recvTs);
             const sy = lineY(a.from);
             const ey = lineY(a.to);
             const sc = MSG_S[a.kind];
@@ -296,7 +331,7 @@ export const Timeline: React.FC = () => {
               <g key={`arr-${i}`} style={{ cursor: 'default' }}
                 onMouseMove={e => showTip(e, a.kind, [
                   `${a.from}  →  ${a.to}`,
-                  `Lamport ts: ${a.ts}`,
+                  `Send: #${a.sendTs}  Recv: ~#${a.recvTs}`,
                 ])}
                 onMouseLeave={() => setTip(null)}
               >
@@ -308,6 +343,9 @@ export const Timeline: React.FC = () => {
                   stroke={sc.color} strokeWidth={1.5} opacity={0.88}
                   strokeDasharray={sc.dash}
                   markerEnd={`url(#arr-${a.kind})`} />
+                {/* Receive marker — dot at arrival point */}
+                <circle cx={ex} cy={ey} r={2.5}
+                  fill={sc.color} opacity={0.8} />
               </g>
             );
           })}
@@ -318,16 +356,26 @@ export const Timeline: React.FC = () => {
             const cx = xScale(d.ts);
             const cy = lineY(d.nodeId);
             return (
-              <circle key={`dot-${i}`}
-                cx={cx} cy={cy} r={DOT_R}
-                fill={sc.dot} stroke="#0F172A" strokeWidth={1.5}
-                style={{ cursor: 'default' }}
-                onMouseMove={e => showTip(e, d.nodeId, [
-                  `${d.from}  →  ${d.to}`,
-                  `ts: ${d.ts}`,
-                ])}
-                onMouseLeave={() => setTip(null)}
-              />
+              <g key={`dot-${i}`}>
+                <circle
+                  cx={cx} cy={cy} r={DOT_R}
+                  fill={sc.dot} stroke="#0F172A" strokeWidth={1.5}
+                  style={{ cursor: 'default' }}
+                  onMouseMove={e => showTip(e, d.nodeId, [
+                    `${d.from}  →  ${d.to}`,
+                    `event #${d.ts}  (L${d.lamport})`,
+                  ])}
+                  onMouseLeave={() => setTip(null)}
+                />
+                {/* Lamport clock label above the dot */}
+                <text x={cx} y={cy - DOT_R - 3}
+                  textAnchor="middle" fontSize={8}
+                  fill={sc.dot} opacity={0.75}
+                  fontFamily="ui-monospace,SFMono-Regular,monospace"
+                  style={{ pointerEvents: 'none', userSelect: 'none' }}>
+                  L{d.lamport}
+                </text>
+              </g>
             );
           })}
 
@@ -351,7 +399,7 @@ export const Timeline: React.FC = () => {
           <text x={LEFT_W + drawW / 2} y={axisY + 28}
             textAnchor="middle" fontSize={10} fill="#475569"
             fontFamily="ui-sans-serif,system-ui,sans-serif">
-            Lamport Clock
+            Event index  ·  dots labeled with Lamport clock (L)
           </text>
         </svg>
 

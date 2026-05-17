@@ -172,7 +172,7 @@ public final class RicartAgrawalaService {
                 timestamp = clock.tick();
                 final NodeState previous = currentState;
                 currentState = new NodeState.Wanted(timestamp, "requesting critical section");
-                publishStateChange(previous, currentState);
+                publishStateChange(previous, currentState, timestamp);
             } finally {
                 stateLock.unlock();
             }
@@ -242,8 +242,9 @@ public final class RicartAgrawalaService {
             stateLock.lock();
             try {
                 final NodeState from = currentState;
-                currentState = new NodeState.Held(timestamp, "entered critical section");
-                publishStateChange(from, currentState);
+                final long heldTs = clock.tick();
+                currentState = new NodeState.Held(heldTs, "entered critical section");
+                publishStateChange(from, currentState, heldTs);
             } finally {
                 stateLock.unlock();
             }
@@ -273,8 +274,9 @@ public final class RicartAgrawalaService {
                     return;
                 }
                 final NodeState from = currentState;
+                final long releaseTs = clock.tick();
                 currentState = new NodeState.Released("released critical section");
-                publishStateChange(from, currentState);
+                publishStateChange(from, currentState, releaseTs);
                 deferred = deferredQueue.drainAll();
             } finally {
                 stateLock.unlock();
@@ -425,8 +427,7 @@ public final class RicartAgrawalaService {
         return nodeA.compareTo(nodeB);
     }
 
-    private void publishStateChange(final NodeState from, final NodeState to) {
-        final long ts = clock.tick();
+    private void publishStateChange(final NodeState from, final NodeState to, final long ts) {
         final String payload = """
                 {"type":"STATE_CHANGE","nodeId":"%s","from":"%s","to":"%s","timestamp":%d}
                 """.formatted(nodeId, stateName(from), stateName(to), ts);
@@ -434,10 +435,9 @@ public final class RicartAgrawalaService {
     }
 
     private void publishMessageSent(final String from, final String to, final String msgType, final long lamportTs) {
-        final long ts = clock.tick();
         final String payload = """
                 {"type":"MESSAGE_SENT","from":"%s","to":"%s","msgType":"%s","lamportTs":%d}
-                """.formatted(from, to, msgType, ts);
+                """.formatted(from, to, msgType, lamportTs);
         eventPublisher.publish(payload.trim());
     }
 
