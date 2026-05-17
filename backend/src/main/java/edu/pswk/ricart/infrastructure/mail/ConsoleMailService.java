@@ -21,7 +21,7 @@ public class ConsoleMailService implements MailService {
                 EMAIL VERIFICATION (console mode)
                 To:      {}
                 User:    {}
-                Link:    http://localhost:8080/api/auth/verify-email/{}
+                Link:    http://localhost:5173/?verifyToken={}
                 ==========================================
                 """, toEmail, username, token);
     }

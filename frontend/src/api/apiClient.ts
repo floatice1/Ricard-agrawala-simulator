@@ -39,3 +39,17 @@ export const authVerifyMfa = async (baseUrl: string, req: VerifyMfaRequest) => {
   const { data } = await client.post<VerifyMfaResponse>('/api/auth/verify-mfa', req);
   return data;
 };
+
+export type RegisterRequest  = { username: string; password: string; email?: string };
+export type RegisterResponse = { qrCodeUrl: string };
+
+export const authRegister = async (baseUrl: string, req: RegisterRequest): Promise<RegisterResponse> => {
+  const client = createApiClient({ baseUrl });
+  const { data } = await client.post<RegisterResponse>('/api/auth/register', req);
+  return data;
+};
+
+export const verifyEmail = async (baseUrl: string, token: string): Promise<void> => {
+  const client = createApiClient({ baseUrl });
+  await client.get(`/api/auth/verify-email/${token}`);
+};
