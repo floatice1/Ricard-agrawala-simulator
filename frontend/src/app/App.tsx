@@ -1,33 +1,30 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
+import { AuthProvider } from '../auth/AuthContext';
+import { useAuth } from '../auth/useAuth';
 import { LoginPage } from '../pages/LoginPage';
 import { SimulationPage } from '../pages/SimulationPage';
 
-export type AuthRole = 'USER' | 'ADMIN';
+const API_BASE_URL = 'http://localhost:8080';
 
-export type AuthState = {
-  userId: string;
-  role: AuthRole;
-  accessToken: string;
-  refreshToken: string;
-};
+const AppInner: React.FC = () => {
+  const { auth, clearAuth } = useAuth();
 
-export const App: React.FC = () => {
-  const [auth, setAuth] = useState<AuthState | null>(null);
-
-  const apiBaseUrl = useMemo(() => {
-    return 'http://localhost:8080';
-  }, []);
+  const apiBaseUrl = useMemo(() => API_BASE_URL, []);
 
   if (!auth) {
-    return <LoginPage apiBaseUrl={apiBaseUrl} onLoggedIn={setAuth} />;
+    return <LoginPage apiBaseUrl={apiBaseUrl} />;
   }
 
   return (
     <SimulationPage
       apiBaseUrl={apiBaseUrl}
-      auth={auth}
-      onLogout={() => setAuth(null)}
+      onLogout={clearAuth}
     />
   );
 };
 
+export const App: React.FC = () => (
+  <AuthProvider>
+    <AppInner />
+  </AuthProvider>
+);

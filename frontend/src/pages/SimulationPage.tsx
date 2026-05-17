@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { AuthState } from '../app/App';
-import { useSimulationStore, useSimulationWebSocket } from '../store/simulationStore';
+import React, { useMemo, useRef, useState } from 'react';
+import { useAuth } from '../auth/useAuth';
+import { useSimulationWebSocket } from '../simulation/hooks/useSimulationWebSocket';
 import { ControlPanel } from '../components/ControlPanel';
 import { LogPanel } from '../components/LogPanel';
 import { NodeGraph } from '../components/NodeGraph';
@@ -8,29 +8,18 @@ import { Timeline } from '../components/Timeline';
 
 export type SimulationPageProps = {
   apiBaseUrl: string;
-  auth: AuthState;
   onLogout: () => void;
 };
 
-export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth, onLogout }) => {
+export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLogout }) => {
+  const { auth } = useAuth();
+
   const wsUrl = useMemo(() => {
     const http = apiBaseUrl.replace(/^http/, 'ws');
     return `${http}/ws/simulation`;
   }, [apiBaseUrl]);
 
-  const setAuth = useSimulationStore((s) => s.setAuth);
-  const clearAuth = useSimulationStore((s) => s.clearAuth);
-
-  useEffect(() => {
-    setAuth({
-      userId: auth.userId,
-      role: auth.role,
-      accessToken: auth.accessToken,
-      refreshToken: auth.refreshToken
-    });
-  }, [auth.accessToken, auth.refreshToken, auth.role, auth.userId, setAuth]);
-
-  useSimulationWebSocket({ wsUrl, enabled: Boolean(auth.accessToken) });
+  useSimulationWebSocket({ wsUrl, enabled: Boolean(auth?.accessToken) });
 
   const [timelineH, setTimelineH] = useState(280);
   const [sidebarW,  setSidebarW]  = useState(300);
@@ -86,14 +75,14 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth
           <div className="flex items-center gap-3">
             <div className="text-sm text-slate-300">
               <span className="text-slate-400">user</span>{' '}
-              <span className="log-mono">{auth.userId}</span> ·{' '}
+              <span className="log-mono">{auth?.userId}</span> ·{' '}
               <span className="text-slate-400">role</span>{' '}
-              <span className="log-mono">{auth.role}</span>
+              <span className="log-mono">{auth?.role}</span>
             </div>
             <button
               type="button"
               className="rounded-lg border border-slate-600/70 bg-slate-900/30 px-3 py-1.5 text-sm hover:border-slate-500"
-              onClick={() => { clearAuth(); onLogout(); }}
+              onClick={onLogout}
             >
               Logout
             </button>
@@ -101,21 +90,6 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth
         </div>
       </div>
 
-      {/*
-       * ── CSS Grid — fills remaining height below navbar ────────────
-       *
-       * Columns: main area (1fr) | 6px handle | right sidebar (sidebarW px)
-       * Rows:    NodeGraph (1fr) | 6px handle  | Timeline (timelineH px)
-       *
-       * Cell assignments:
-       *   NodeGraph        row 1,   col 1
-       *   H-drag handle    row 2,   col 1
-       *   Timeline         row 3,   col 1
-       *   V-drag handle    row 1/4, col 2
-       *   Right sidebar    row 1/4, col 3  — flex column inside:
-       *                                       ControlPanel (shrink-0)
-       *                                       LogPanel     (flex-1, scrollable)
-       */}
       <div
         style={{
           flex: 1,
@@ -125,10 +99,9 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth
           gridTemplateRows: `1fr 6px ${timelineH}px`,
           gap: 0,
           padding: '8px',
-          overflow: 'hidden'
+          overflow: 'hidden',
         }}
       >
-
         {/* ── NodeGraph — row 1, col 1 ─────────────────────────────── */}
         <div
           className="surface rounded-xl border border-slate-700/60"
@@ -149,8 +122,7 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth
           onPointerUp={onHandleUp}
         >
           <div style={{ width: '100%', height: 4, borderRadius: 2,
-                        background: 'rgba(71,85,105,0.45)',
-                        transition: 'background 0.15s' }}
+                        background: 'rgba(71,85,105,0.45)', transition: 'background 0.15s' }}
                className="hover:bg-slate-500/70" />
         </div>
 
@@ -177,34 +149,27 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, auth
           onPointerUp={onHandleUp}
         >
           <div style={{ height: '100%', width: 4, borderRadius: 2,
-                        background: 'rgba(71,85,105,0.45)',
-                        transition: 'background 0.15s' }}
+                        background: 'rgba(71,85,105,0.45)', transition: 'background 0.15s' }}
                className="hover:bg-slate-500/70" />
         </div>
 
         {/* ── Right sidebar — rows 1–3, col 3 ─────────────────────── */}
-        {/* flex column: ControlPanel (natural height) + LogPanel (fills rest) */}
         <div
           className="surface rounded-xl border border-slate-700/60"
           style={{ gridRow: '1 / 4', gridColumn: 3, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '12px', gap: '8px', overflow: 'hidden' }}
         >
-          {/* ControlPanel — shrinks to content, never clipped */}
           <div style={{ flexShrink: 0 }}>
             <ControlPanel
               apiBaseUrl={apiBaseUrl}
-              accessToken={auth.accessToken}
-              role={auth.role}
+              accessToken={auth?.accessToken ?? ''}
+              role={auth?.role ?? 'USER'}
             />
           </div>
-
-          {/* LogPanel — takes remaining space, internal scroll */}
           <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <LogPanel />
           </div>
         </div>
-
       </div>
     </div>
   );
 };
-

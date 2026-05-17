@@ -1,5 +1,6 @@
 package edu.pswk.ricart.security;
 
+import edu.pswk.ricart.infrastructure.security.JwtService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

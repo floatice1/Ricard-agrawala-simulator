@@ -11,7 +11,7 @@ import ReactFlow, {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { useSimulationStore } from '../store/simulationStore';
-import type { Message, NodeState } from '../types/simulation.types';
+import type { Message, NodeState } from '../simulation/types/simulation.types';
 
 type NodeData = {
   label: string;

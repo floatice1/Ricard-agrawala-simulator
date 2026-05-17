@@ -30,10 +30,6 @@ logging:
     org.springframework.web: INFO
     org.springframework.security: INFO
 
-grpc:
-  server:
-    port: -1
-
 simulation:
   critical-section-duration-ms: 5000
   reply-timeout-ms: 120000
@@ -43,7 +39,7 @@ security:
     issuer: "ricart-agrawala-simulator"
     access-token-validity-seconds: 900
     refresh-token-validity-seconds: 604800
-    secret: "change-this-demo-secret-key-at-least-32-bytes-long"
+    secret: ${JWT_SECRET}
   totp:
-    aes-key-base64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    aes-key-base64: ${TOTP_AES_KEY}
 

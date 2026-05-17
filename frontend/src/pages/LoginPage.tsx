@@ -1,22 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import type { AuthState } from '../app/App';
 import { authLogin, authVerifyMfa } from '../api/apiClient';
-import { useSimulationStore } from '../store/simulationStore';
+import { useAuth } from '../auth/useAuth';
 
 export type LoginPageProps = {
   apiBaseUrl: string;
-  onLoggedIn: (auth: AuthState) => void;
 };
 
-export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl, onLoggedIn }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
+  const { setAuth } = useAuth();
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [step, setStep] = useState<'PASSWORD' | 'MFA'>('PASSWORD');
   const [tempToken, setTempToken] = useState<string>('');
   const [error, setError] = useState<string>('');
-
-  const setAuth = useSimulationStore((s) => s.setAuth);
 
   const canSubmit = useMemo(() => {
     if (step === 'PASSWORD') {
@@ -55,14 +53,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl, onLoggedIn }) 
         userId: resp.userId,
         role: resp.role,
         accessToken: resp.accessToken,
-        refreshToken: resp.refreshToken
-      });
-
-      onLoggedIn({
-        userId: resp.userId,
-        role: resp.role,
-        accessToken: resp.accessToken,
-        refreshToken: resp.refreshToken
+        refreshToken: resp.refreshToken,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'MFA verification failed');
@@ -152,4 +143,3 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl, onLoggedIn }) 
     </div>
   );
 };
-

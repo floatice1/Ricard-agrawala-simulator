@@ -1,6 +1,6 @@
 package edu.pswk.ricart.config;
 
-import edu.pswk.ricart.security.JwtAuthenticationFilter;
+import edu.pswk.ricart.infrastructure.security.JwtAuthenticationFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;

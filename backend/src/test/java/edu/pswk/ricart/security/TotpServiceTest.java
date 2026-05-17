@@ -1,5 +1,6 @@
 package edu.pswk.ricart.security;
 
+import edu.pswk.ricart.infrastructure.security.TotpService;
 import com.warrenstrange.googleauth.GoogleAuthenticator;
 import com.warrenstrange.googleauth.GoogleAuthenticatorConfig;
 import com.warrenstrange.googleauth.GoogleAuthenticatorKey;

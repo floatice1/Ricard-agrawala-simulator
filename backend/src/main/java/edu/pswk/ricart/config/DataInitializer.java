@@ -1,8 +1,8 @@
 package edu.pswk.ricart.config;
 
-import edu.pswk.ricart.persistence.UserCredentials;
-import edu.pswk.ricart.persistence.UserCredentialsRepository;
-import edu.pswk.ricart.security.TotpSecretCryptoService;
+import edu.pswk.ricart.infrastructure.persistence.UserCredentials;
+import edu.pswk.ricart.infrastructure.persistence.UserCredentialsRepository;
+import edu.pswk.ricart.infrastructure.security.TotpSecretCryptoService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;

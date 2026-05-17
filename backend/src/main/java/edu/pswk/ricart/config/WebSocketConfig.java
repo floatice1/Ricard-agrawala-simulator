@@ -1,8 +1,8 @@
 package edu.pswk.ricart.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.pswk.ricart.api.InMemorySimulationOrchestrator;
-import edu.pswk.ricart.websocket.SimulationWebSocketHandler;
+import edu.pswk.ricart.application.SimulationService;
+import edu.pswk.ricart.infrastructure.websocket.SimulationWebSocketHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
@@ -32,7 +32,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Bean
     public static SimulationWebSocketHandler simulationWebSocketHandler(
             final ObjectMapper objectMapper,
-            final InMemorySimulationOrchestrator orchestrator
+            final SimulationService orchestrator
     ) {
         return new SimulationWebSocketHandler(objectMapper, orchestrator::currentSnapshot);
     }

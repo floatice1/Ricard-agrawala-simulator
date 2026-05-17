@@ -1,26 +1,23 @@
 import axios from 'axios';
-import { useSimulationStore } from '../store/simulationStore';
 
 export type ApiClientOptions = {
   baseUrl: string;
+  accessToken?: string;
 };
 
-export const createApiClient = ({ baseUrl }: ApiClientOptions) => {
+export const createApiClient = ({ baseUrl, accessToken }: ApiClientOptions) => {
   const client = axios.create({
     baseURL: baseUrl,
-    headers: {
-      'Content-Type': 'application/json'
-    }
+    headers: { 'Content-Type': 'application/json' },
   });
 
-  client.interceptors.request.use((config) => {
-    const token = useSimulationStore.getState().accessToken;
-    if (token) {
-      config.headers = config.headers ?? {};
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  });
+  if (accessToken) {
+    client.interceptors.request.use((config) => {
+      config.headers ??= {};
+      config.headers.Authorization = `Bearer ${accessToken}`;
+      return config;
+    });
+  }
 
   return client;
 };
@@ -42,4 +39,3 @@ export const authVerifyMfa = async (baseUrl: string, req: VerifyMfaRequest) => {
   const { data } = await client.post<VerifyMfaResponse>('/api/auth/verify-mfa', req);
   return data;
 };
-

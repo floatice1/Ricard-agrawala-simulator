@@ -5,6 +5,8 @@ services:
     container_name: ricart-agrawala-backend
     ports:
       - "8080:8080"
+    env_file:
+      - .env
     environment:
       - SPRING_PROFILES_ACTIVE=dev
     depends_on:

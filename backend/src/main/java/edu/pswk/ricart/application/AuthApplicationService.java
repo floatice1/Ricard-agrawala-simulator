@@ -1,0 +1,167 @@
+package edu.pswk.ricart.application;
+
+import edu.pswk.ricart.application.dto.LoginCommand;
+import edu.pswk.ricart.application.dto.LoginResponse;
+import edu.pswk.ricart.application.dto.MfaVerificationCommand;
+import edu.pswk.ricart.application.dto.MfaVerificationResponse;
+import edu.pswk.ricart.application.dto.RefreshCommand;
+import edu.pswk.ricart.application.dto.RegisterCommand;
+import edu.pswk.ricart.application.dto.RegisterResponse;
+import edu.pswk.ricart.infrastructure.persistence.UserCredentials;
+import edu.pswk.ricart.infrastructure.persistence.UserCredentialsRepository;
+import edu.pswk.ricart.infrastructure.security.JwtService;
+import edu.pswk.ricart.infrastructure.security.TotpSecretCryptoService;
+import edu.pswk.ricart.infrastructure.security.TotpService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Application service that orchestrates all authentication and registration
+ * use cases. The REST controller delegates entirely to this class; it contains
+ * no HTTP-level concerns (no {@code ResponseEntity}, no servlet types).
+ */
+@Service
+public class AuthApplicationService {
+
+    private static final String DEFAULT_ROLE = "USER";
+
+    private final TotpService totpService;
+    private final JwtService jwtService;
+    private final UserCredentialsRepository userCredentialsRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final TotpSecretCryptoService totpSecretCryptoService;
+
+    /**
+     * Creates the service wiring in all required dependencies.
+     *
+     * @param totpService                 TOTP helper
+     * @param jwtService                  JWT token helper
+     * @param userCredentialsRepository   persistence port for user credentials
+     * @param passwordEncoder             BCrypt encoder
+     * @param totpSecretCryptoService     AES-GCM encryption for TOTP secrets
+     */
+    public AuthApplicationService(
+            final TotpService totpService,
+            final JwtService jwtService,
+            final UserCredentialsRepository userCredentialsRepository,
+            final PasswordEncoder passwordEncoder,
+            final TotpSecretCryptoService totpSecretCryptoService
+    ) {
+        this.totpService                = Objects.requireNonNull(totpService);
+        this.jwtService                 = Objects.requireNonNull(jwtService);
+        this.userCredentialsRepository  = Objects.requireNonNull(userCredentialsRepository);
+        this.passwordEncoder            = Objects.requireNonNull(passwordEncoder);
+        this.totpSecretCryptoService    = Objects.requireNonNull(totpSecretCryptoService);
+    }
+
+    /**
+     * Registers a new user: hashes the password, generates a TOTP secret,
+     * persists the credentials, and returns a QR code URL for TOTP setup.
+     *
+     * @param command registration command
+     * @return response with the QR code URL
+     * @throws IllegalArgumentException if the username is already taken
+     */
+    public RegisterResponse register(final RegisterCommand command) {
+        requireNonBlank(command.username(), "username");
+        requireNonBlank(command.password(), "password");
+
+        userCredentialsRepository.findByUsername(command.username()).ifPresent(existing -> {
+            throw new IllegalArgumentException("Username already exists");
+        });
+
+        final String secret          = totpService.generateSecretKey();
+        final String encryptedSecret = totpSecretCryptoService.encrypt(secret);
+        final String passwordHash    = passwordEncoder.encode(command.password());
+        final String role            = (command.role() == null || command.role().isBlank())
+                                       ? DEFAULT_ROLE : command.role();
+
+        userCredentialsRepository.save(new UserCredentials(
+                UUID.randomUUID(),
+                command.username(),
+                passwordHash,
+                encryptedSecret,
+                role,
+                Instant.now()
+        ));
+
+        return new RegisterResponse(totpService.generateQrCodeUrl(secret, command.username()));
+    }
+
+    /**
+     * First login step: validates username/password and returns a short-lived
+     * temporary token that must be completed with a valid TOTP code.
+     *
+     * @param command login command
+     * @return response with a temporary token and {@code requiresMfa = true}
+     * @throws IllegalArgumentException if credentials are invalid
+     */
+    public LoginResponse login(final LoginCommand command) {
+        requireNonBlank(command.username(), "username");
+        requireNonBlank(command.password(), "password");
+
+        final UserCredentials creds = userCredentialsRepository
+                .findByUsername(command.username())
+                .orElseThrow(() -> new IllegalArgumentException("Invalid credentials"));
+
+        if (!passwordEncoder.matches(command.password(), creds.getPasswordHash())) {
+            throw new IllegalArgumentException("Invalid credentials");
+        }
+
+        final String tempToken = jwtService.generateTempToken(creds.getUsername(), creds.getRole());
+        return new LoginResponse(tempToken, true);
+    }
+
+    /**
+     * Second login step: validates the TOTP code and issues a JWT pair.
+     *
+     * @param command MFA verification command
+     * @return response containing the access token and refresh token
+     * @throws IllegalArgumentException if the temp token or TOTP code is invalid
+     */
+    public MfaVerificationResponse verifyMfa(final MfaVerificationCommand command) {
+        requireNonBlank(command.tempToken(), "tempToken");
+
+        if (!jwtService.validateTempToken(command.tempToken())) {
+            throw new IllegalArgumentException("Invalid temp token");
+        }
+
+        final String username = jwtService.extractUserId(command.tempToken());
+        final UserCredentials creds = userCredentialsRepository
+                .findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+
+        final String secret = totpSecretCryptoService.decrypt(creds.getTotpSecret());
+        if (!totpService.verifyCode(secret, command.totpCode())) {
+            throw new IllegalArgumentException("Invalid TOTP code");
+        }
+
+        return new MfaVerificationResponse(
+                creds.getUsername(),
+                creds.getRole(),
+                jwtService.generateAccessToken(creds.getUsername(), creds.getRole()),
+                jwtService.generateRefreshToken(creds.getUsername(), creds.getRole())
+        );
+    }
+
+    /**
+     * Issues a new access token in exchange for a valid refresh token.
+     *
+     * @param command refresh command
+     * @return new access token string
+     */
+    public String refresh(final RefreshCommand command) {
+        final String userId = jwtService.extractUserId(command.refreshToken());
+        return jwtService.generateToken(userId);
+    }
+
+    private void requireNonBlank(final String value, final String fieldName) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(fieldName + " must not be blank");
+        }
+    }
+}

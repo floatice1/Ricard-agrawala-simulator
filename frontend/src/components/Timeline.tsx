@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { useSimulationStore } from '../store/simulationStore';
 
 // ── Layout ─────────────────────────────────────────────────────────────
