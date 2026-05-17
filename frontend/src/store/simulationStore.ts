@@ -15,6 +15,7 @@ export type SimulationStoreState = {
   appendLog: (entry: EventLog) => void;
   injectFault: (nodeId: string, faultType: string) => void;
   resetSimulation: () => void;
+  hasNode: (nodeId: string) => boolean;
 };
 
 const nowMs = () => Date.now();
@@ -32,14 +33,10 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
     set((state) => {
       const next = new Map(state.nodes);
       const existing = next.get(nodeId);
-      if (!existing) {
-        next.set(nodeId, { id: nodeId, host: 'localhost', port: 0, state: to, lamportClock: lamportClock ?? 0 });
-        return { nodes: next };
-      }
+      // Node not in store means simulation was reset — ignore stale WebSocket events
+      if (!existing) return {};
       // Don't overwrite a fault state with an algorithm state transition
-      if (FAULT_STATES.has(existing.state)) {
-        return {};
-      }
+      if (FAULT_STATES.has(existing.state)) return {};
       next.set(nodeId, { ...existing, state: to, lamportClock: lamportClock ?? existing.lamportClock });
       return { nodes: next };
     });
@@ -99,4 +96,6 @@ export const useSimulationStore = create<SimulationStoreState>((set, get) => ({
   resetSimulation: () => {
     set(() => ({ nodes: new Map(), messages: [], logs: [], latencyNodes: new Set() }));
   },
+
+  hasNode: (nodeId) => get().nodes.has(nodeId),
 }));

@@ -14,6 +14,7 @@ export const useSimulationWebSocket = ({ wsUrl, enabled }: UseSimulationWebSocke
   const addMessage      = useSimulationStore((s) => s.addMessage);
   const appendLog       = useSimulationStore((s) => s.appendLog);
   const injectFault     = useSimulationStore((s) => s.injectFault);
+  const hasNode         = useSimulationStore((s) => s.hasNode);
 
   useEffect(() => {
     if (!enabled) return;
@@ -23,7 +24,7 @@ export const useSimulationWebSocket = ({ wsUrl, enabled }: UseSimulationWebSocke
     ws.onmessage = (ev) => {
       try {
         const event = JSON.parse(ev.data as string) as SimulationEvent;
-        ingestEvent(event, { updateNodeState, upsertNodes, addMessage, appendLog, injectFault });
+        ingestEvent(event, { updateNodeState, upsertNodes, addMessage, appendLog, injectFault, hasNode });
       } catch {
         // ignore malformed payloads
       }
@@ -32,5 +33,5 @@ export const useSimulationWebSocket = ({ wsUrl, enabled }: UseSimulationWebSocke
     ws.onerror = () => console.warn('[WS] connection error');
 
     return () => ws.close();
-  }, [enabled, wsUrl, updateNodeState, upsertNodes, addMessage, appendLog, injectFault]);
+  }, [enabled, wsUrl, updateNodeState, upsertNodes, addMessage, appendLog, injectFault, hasNode]);
 };

@@ -1,6 +1,7 @@
 package edu.pswk.ricart.config;
 
 import edu.pswk.ricart.infrastructure.security.JwtAuthenticationFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -22,28 +23,27 @@ import java.util.List;
  * Central Spring Security configuration for the simulator application.
  * <p>
  * The configuration enables JWT-based stateless APIs under {@code /api/**},
- * sets up basic CORS restrictions for the frontend development origin and
- * applies a conservative Content-Security-Policy header to mitigate XSS
- * attacks. CSRF protection remains enabled for non-API endpoints, while the
- * token-based API is explicitly excluded.
+ * sets up CORS restrictions for the configured frontend origin and applies a
+ * conservative Content-Security-Policy header to mitigate XSS attacks. CSRF
+ * protection remains enabled for non-API endpoints, while the token-based API
+ * is explicitly excluded.
  * </p>
  */
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private static final String LOCALHOST_FRONTEND = "http://localhost:5173";
     private static final String CSP_POLICY = "default-src 'self'; script-src 'self'";
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final String allowedOrigin;
 
-    /**
-     * Constructs the security configuration with the JWT filter dependency.
-     *
-     * @param jwtAuthenticationFilter filter that validates Bearer tokens
-     */
-    public SecurityConfig(final JwtAuthenticationFilter jwtAuthenticationFilter) {
+    public SecurityConfig(
+            final JwtAuthenticationFilter jwtAuthenticationFilter,
+            @Value("${app.cors.allowed-origin}") final String allowedOrigin
+    ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.allowedOrigin = allowedOrigin;
     }
 
     /**
@@ -80,16 +80,10 @@ public class SecurityConfig {
         return http.build();
     }
 
-    /**
-     * CORS configuration allowing only the local frontend origin in
-     * development mode.
-     *
-     * @return configuration source describing allowed origins and methods
-     */
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         final CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of(LOCALHOST_FRONTEND));
+        configuration.setAllowedOrigins(List.of(allowedOrigin));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-CSRF-TOKEN"));
         configuration.setAllowCredentials(true);

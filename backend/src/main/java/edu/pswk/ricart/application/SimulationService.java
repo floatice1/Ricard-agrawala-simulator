@@ -68,6 +68,8 @@ public class SimulationService implements SimulationOrchestrator {
     private final GrpcInfrastructureManager grpcManager;
     private final SimulationWebSocketHandler wsHandler;
 
+    private final AtomicLong simVersion = new AtomicLong(0);
+
     private final AtomicReference<SimulationSnapshot> snapshotRef = new AtomicReference<>(emptySnapshot());
     private final ConcurrentMap<String, NodeView>            nodesMap         = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, RicartAgrawalaService> nodeServices   = new ConcurrentHashMap<>();
@@ -134,11 +136,16 @@ public class SimulationService implements SimulationOrchestrator {
                     new NodeView(d.nodeId(), d.host(), d.port(), "RELEASED", 0L));
         }
 
+        // Each startSimulation() gets a unique generation; stale wrappedPort instances
+        // from previous runs will find simVersion != portVersion and drop their events.
+        final long portVersion = simVersion.incrementAndGet();
+
         // Wrap eventPort so every algorithm state transition also updates nodesMap,
         // unless the node is already in a fault state (CRASHED/PARTITIONED/BYZANTINE/CASCADE).
         final SimulationEventPort wrappedPort = new SimulationEventPort() {
             @Override
             public void onStateChanged(final NodeStateChanged e) {
+                if (simVersion.get() != portVersion) return;
                 final NodeView existing = nodesMap.get(e.nodeId());
                 if (existing != null && !isFaultState(existing.state())) {
                     nodesMap.put(e.nodeId(),
@@ -150,11 +157,13 @@ public class SimulationService implements SimulationOrchestrator {
 
             @Override
             public void onMessageDispatched(final MessageDispatched e) {
+                if (simVersion.get() != portVersion) return;
                 eventPort.onMessageDispatched(e);
             }
 
             @Override
             public void onRequestTimedOut(final RequestTimedOut e) {
+                if (simVersion.get() != portVersion) return;
                 eventPort.onRequestTimedOut(e);
             }
         };
@@ -211,6 +220,7 @@ public class SimulationService implements SimulationOrchestrator {
 
     @Override
     public void reset() {
+        simVersion.incrementAndGet();
         grpcManager.shutdownAll();
         nodesMap.clear();
         lamportClock.set(0);

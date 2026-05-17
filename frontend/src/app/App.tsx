@@ -5,7 +5,7 @@ import { LoginPage } from '../pages/LoginPage';
 import { SimulationPage } from '../pages/SimulationPage';
 import { verifyEmail } from '../api/apiClient';
 
-const API_BASE_URL = 'http://localhost:8080';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string) || 'http://localhost:8080';
 
 type VerifyState = 'idle' | 'pending' | 'ok' | 'error';
 
