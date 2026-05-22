@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
  * executor after the configured delay.
  * </p>
  */
-public final class GrpcNodeTransport implements NodeTransport {
+public class GrpcNodeTransport implements NodeTransport {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GrpcNodeTransport.class);
     private static final long CHANNEL_SHUTDOWN_TIMEOUT_SECONDS = 5L;

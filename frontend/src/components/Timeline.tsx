@@ -2,12 +2,13 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { useSimulationStore } from '../store/simulationStore';
 
 // ── Layout ─────────────────────────────────────────────────────────────
-const LANE_H = 62;
-const LEFT_W = 84;
-const R_PAD  = 20;
-const T_PAD  = 10;
-const AXIS_H = 34;
-const DOT_R  = 4.5;
+const LANE_H     = 62;
+const MIN_LANE_H = 38;
+const LEFT_W     = 84;
+const R_PAD      = 20;
+const T_PAD      = 10;
+const AXIS_H     = 34;
+const DOT_R      = 4.5;
 
 // ── Visual styles per state ────────────────────────────────────────────
 const STATE_S = {
@@ -38,7 +39,7 @@ export const Timeline: React.FC = () => {
   const nodesMap = useSimulationStore(s => s.nodes);
 
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [w, setW] = useState(700);
+  const [w, setW] = useState(0);
   const [tip, setTip] = useState<Tip | null>(null);
 
   // ── Responsive width ─────────────────────────────────────────────
@@ -47,7 +48,7 @@ export const Timeline: React.FC = () => {
     if (!el) return;
     const ro = new ResizeObserver(es => setW(es[0].contentRect.width));
     ro.observe(el);
-    setW(el.clientWidth || 700);
+    setW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
 
@@ -185,7 +186,7 @@ export const Timeline: React.FC = () => {
   }, [maxIdx]);
 
   // ── Pixel helpers (recalculated each render — cheap arithmetic) ───
-  const drawW  = w - LEFT_W - R_PAD;
+  const drawW  = Math.max(1, w - LEFT_W - R_PAD);
   const xScale = (idx: number) => LEFT_W + (idx / (maxIdx + 2)) * drawW;
   const laneTop = (id: string) => T_PAD + nodeIds.indexOf(id) * LANE_H;
   const lineY   = (id: string) => laneTop(id) + LANE_H / 2;
@@ -252,8 +253,8 @@ export const Timeline: React.FC = () => {
       </div>
 
       {/* ── SVG diagram ───────────────────────────────────────────── */}
-      <div ref={wrapRef} className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-        <svg width={w} height={svgH} style={{ display: 'block' }}>
+      <div ref={wrapRef} className="relative flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">
+        <svg width={w || 1} height={svgH} style={{ display: w > 0 ? 'block' : 'none' }}>
           <defs>
             {(['REQUEST', 'REPLY'] as const).map(t => (
               <marker key={t} id={`arr-${t}`} markerWidth="8" markerHeight="8"

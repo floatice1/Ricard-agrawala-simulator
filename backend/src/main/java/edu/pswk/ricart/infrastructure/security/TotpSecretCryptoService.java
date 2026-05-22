@@ -19,7 +19,7 @@ import java.util.Objects;
  * </p>
  */
 @Service
-public final class TotpSecretCryptoService {
+public class TotpSecretCryptoService {
 
     private static final String CIPHER = "AES/GCM/NoPadding";
     private static final int GCM_TAG_LENGTH_BITS = 128;

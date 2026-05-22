@@ -7,6 +7,9 @@ import edu.pswk.ricart.application.dto.MfaVerificationResponse;
 import edu.pswk.ricart.application.dto.RefreshCommand;
 import edu.pswk.ricart.application.dto.RegisterCommand;
 import edu.pswk.ricart.application.dto.RegisterResponse;
+import edu.pswk.ricart.application.exception.ConflictException;
+import edu.pswk.ricart.application.exception.ForbiddenException;
+import edu.pswk.ricart.application.exception.UnauthorizedException;
 import edu.pswk.ricart.infrastructure.persistence.UserCredentials;
 import edu.pswk.ricart.infrastructure.persistence.UserCredentialsRepository;
 import edu.pswk.ricart.infrastructure.security.JwtService;
@@ -75,7 +78,7 @@ public class AuthApplicationService {
         requireNonBlank(command.password(), "password");
 
         userCredentialsRepository.findByUsername(command.username()).ifPresent(existing -> {
-            throw new IllegalArgumentException("Username already exists");
+            throw new ConflictException("Username already exists");
         });
 
         final String secret          = totpService.generateSecretKey();
@@ -120,14 +123,14 @@ public class AuthApplicationService {
 
         final UserCredentials creds = userCredentialsRepository
                 .findByUsername(command.username())
-                .orElseThrow(() -> new IllegalArgumentException("Invalid credentials"));
+                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         if (!passwordEncoder.matches(command.password(), creds.getPasswordHash())) {
-            throw new IllegalArgumentException("Invalid credentials");
+            throw new UnauthorizedException("Invalid credentials");
         }
 
         if (!creds.isEmailVerified()) {
-            throw new IllegalArgumentException("Email address not yet verified. Check your inbox.");
+            throw new ForbiddenException("Email address not yet verified. Check your inbox.");
         }
 
         final String tempToken = jwtService.generateTempToken(creds.getUsername(), creds.getRole());
@@ -145,17 +148,17 @@ public class AuthApplicationService {
         requireNonBlank(command.tempToken(), "tempToken");
 
         if (!jwtService.validateTempToken(command.tempToken())) {
-            throw new IllegalArgumentException("Invalid temp token");
+            throw new UnauthorizedException("Invalid or expired token");
         }
 
         final String username = jwtService.extractUserId(command.tempToken());
         final UserCredentials creds = userCredentialsRepository
                 .findByUsername(username)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
         final String secret = totpSecretCryptoService.decrypt(creds.getTotpSecret());
         if (!totpService.verifyCode(secret, command.totpCode())) {
-            throw new IllegalArgumentException("Invalid TOTP code");
+            throw new UnauthorizedException("Invalid TOTP code");
         }
 
         return new MfaVerificationResponse(
@@ -190,8 +193,12 @@ public class AuthApplicationService {
      * @return new access token string
      */
     public String refresh(final RefreshCommand command) {
-        final String userId = jwtService.extractUserId(command.refreshToken());
-        return jwtService.generateToken(userId);
+        try {
+            final String userId = jwtService.extractUserId(command.refreshToken());
+            return jwtService.generateToken(userId);
+        } catch (final RuntimeException ex) {
+            throw new UnauthorizedException("Invalid or expired refresh token");
+        }
     }
 
     private void requireNonBlank(final String value, final String fieldName) {

@@ -1,0 +1,53 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+  mail:
+    host: localhost
+    port: 25
+    username: test
+    password: test
+    properties:
+      mail:
+        smtp:
+          auth: false
+          starttls:
+            enable: false
+            required: false
+
+security:
+  jwt:
+    issuer: test-issuer
+    access-token-validity-seconds: 900
+    refresh-token-validity-seconds: 604800
+    secret: test-jwt-secret-that-is-at-least-32-characters-long
+
+  totp:
+    aes-key-base64: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+admin:
+  username: admin
+  password: TestAdmin123!
+  totp-secret: JBSWY3DPEHPK3PXP
+
+app:
+  cors:
+    allowed-origin: http://localhost:5173
+  frontend-base-url: http://localhost:5173
+
+mail:
+  from: noreply@test.local
+
+simulation:
+  critical-section-duration-ms: 1000
+  reply-timeout-ms: 5000
+
+grpc:
+  server:
+    port: -1

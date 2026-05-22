@@ -47,7 +47,7 @@ public class AuthController {
      */
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody final RegisterCommand command) {
-        return ResponseEntity.ok(authService.register(command));
+        return ResponseEntity.status(201).body(authService.register(command));
     }
 
     /**

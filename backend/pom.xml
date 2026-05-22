@@ -23,6 +23,10 @@
         <grpc.java.codegen.version>1.64.0</grpc.java.codegen.version>
         <jjwt.version>0.12.5</jjwt.version>
         <google.authenticator.version>1.5.0</google.authenticator.version>
+        <sonar.projectKey>ricart-agrawala-simulator</sonar.projectKey>
+        <sonar.host.url>http://localhost:9000</sonar.host.url>
+        <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
+        <sonar.exclusions>**/grpc/**,**/*Grpc.java,**/*Proto.java</sonar.exclusions>
     </properties>
 
     <dependencies>
@@ -157,6 +161,11 @@
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
                 <version>0.8.12</version>
+                <configuration>
+                    <excludes>
+                        <exclude>edu/pswk/ricart/grpc/**</exclude>
+                    </excludes>
+                </configuration>
                 <executions>
                     <execution>
                         <id>prepare-agent</id>
@@ -172,6 +181,11 @@
                         </goals>
                     </execution>
                 </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.sonarsource.scanner.maven</groupId>
+                <artifactId>sonar-maven-plugin</artifactId>
+                <version>3.11.0.3922</version>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

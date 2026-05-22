@@ -16,8 +16,9 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLo
 
   const wsUrl = useMemo(() => {
     const http = apiBaseUrl.replace(/^http/, 'ws');
-    return `${http}/ws/simulation`;
-  }, [apiBaseUrl]);
+    const token = auth?.accessToken ?? '';
+    return `${http}/ws/simulation?token=${encodeURIComponent(token)}`;
+  }, [apiBaseUrl, auth?.accessToken]);
 
   useSimulationWebSocket({ wsUrl, enabled: Boolean(auth?.accessToken) });
 

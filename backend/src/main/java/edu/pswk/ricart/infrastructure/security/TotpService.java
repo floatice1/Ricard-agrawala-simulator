@@ -19,7 +19,7 @@ import java.util.Objects;
  * </p>
  */
 @Service
-public final class TotpService {
+public class TotpService {
 
     private static final String OTPAUTH_SCHEME = "otpauth://totp/";
     private static final String ISSUER_LABEL = "Ricart-Agrawala-Simulator";

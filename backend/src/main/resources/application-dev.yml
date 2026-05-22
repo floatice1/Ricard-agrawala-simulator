@@ -1,0 +1,3 @@
+admin:
+  password: Admin1234!
+  totp-secret: JBSWY3DPEHPK3PXP
