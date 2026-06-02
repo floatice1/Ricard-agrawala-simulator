@@ -3,6 +3,7 @@ package edu.pswk.ricart.application;
 import edu.pswk.ricart.algorithm.RequestQueue;
 import edu.pswk.ricart.algorithm.RicartAgrawalaService;
 import edu.pswk.ricart.application.dto.FaultInjectionCommand;
+import edu.pswk.ricart.application.dto.FaultType;
 import edu.pswk.ricart.application.dto.NodeView;
 import edu.pswk.ricart.application.dto.SimulationConfigCommand;
 import edu.pswk.ricart.application.dto.SimulationSnapshot;
@@ -246,55 +247,52 @@ public class SimulationService implements SimulationOrchestrator {
         final long ts = lamportClock.incrementAndGet();
 
         switch (command.faultType()) {
-            case "CRASH" -> nodesMap.put(command.nodeId(),
+            case CRASH -> nodesMap.put(command.nodeId(),
                     new NodeView(node.id(), node.host(), node.port(), "CRASHED", ts));
-            case "NETWORK_PARTITION" -> {
+            case NETWORK_PARTITION -> {
                 partitionedNodes.put(command.nodeId(), Boolean.TRUE);
                 nodesMap.put(command.nodeId(),
                         new NodeView(node.id(), node.host(), node.port(), "PARTITIONED", ts));
             }
-            case "LATENCY" -> {
+            case LATENCY -> {
                 final long ms = (command.latencyMs() != null && command.latencyMs() > 0)
                                 ? command.latencyMs() : 500L;
                 nodeLatencyMs.put(command.nodeId(), ms);
             }
-            case "BYZANTINE" -> {
+            case BYZANTINE -> {
                 byzantineNodes.put(command.nodeId(), Boolean.TRUE);
                 nodesMap.put(command.nodeId(),
                         new NodeView(node.id(), node.host(), node.port(), "BYZANTINE", ts));
             }
-            case "CASCADE" -> {
+            case CASCADE -> {
                 // Mark the target node as CASCADE (distinct from plain CRASH)
                 nodesMap.put(command.nodeId(),
                         new NodeView(node.id(), node.host(), node.port(), "CASCADE", ts));
-                refreshAndPublishFault(command.nodeId(), "CASCADE");
-                // After 1.5 s cascade to all nodes currently in WANTED state
+                refreshAndPublishFault(command.nodeId(), FaultType.CASCADE.name());
+                // After 1.5 s cascade to all nodes currently in WANTED state.
+                // Capture version so a concurrent reset() cancels the delayed effect.
                 final String cascadeSource = command.nodeId();
+                final long cascadeVersion = simVersion.get();
                 executor.submit(() -> {
                     try {
                         Thread.sleep(1500L);
                     } catch (final InterruptedException ex) {
                         Thread.currentThread().interrupt();
                     }
+                    if (simVersion.get() != cascadeVersion) return;
                     nodesMap.forEach((id, nv) -> {
                         if ("WANTED".equals(nv.state()) && !id.equals(cascadeSource)) {
                             final long cTs = lamportClock.incrementAndGet();
                             nodesMap.put(id, new NodeView(nv.id(), nv.host(), nv.port(), "CRASHED", cTs));
-                            refreshAndPublishFault(id, "CRASH");
+                            refreshAndPublishFault(id, FaultType.CRASH.name());
                         }
                     });
                 });
                 return; // refreshAndPublishFault already called above
             }
-            default -> {
-                LOGGER.warn("Unknown faultType '{}' for node '{}', treating as CRASH",
-                        command.faultType(), command.nodeId());
-                nodesMap.put(command.nodeId(),
-                        new NodeView(node.id(), node.host(), node.port(), "CRASHED", ts));
-            }
         }
 
-        refreshAndPublishFault(command.nodeId(), command.faultType());
+        refreshAndPublishFault(command.nodeId(), command.faultType().name());
     }
 
     @Override

@@ -1,6 +1,7 @@
 package edu.pswk.ricart.application;
 
 import edu.pswk.ricart.application.dto.FaultInjectionCommand;
+import edu.pswk.ricart.application.dto.FaultType;
 import edu.pswk.ricart.application.dto.SimulationConfigCommand;
 import edu.pswk.ricart.application.dto.SimulationSnapshot;
 import edu.pswk.ricart.application.dto.StartSimulationCommand;
@@ -96,7 +97,7 @@ public class SimulationServiceTest {
     public void injectFault_crash_marksNodeCrashed() {
         service.startSimulation(new StartSimulationCommand(2));
 
-        service.injectFault(new FaultInjectionCommand("node-1", "CRASH", null));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.CRASH, null));
 
         assertEquals("CRASHED", nodeState("node-1"));
     }
@@ -106,7 +107,7 @@ public class SimulationServiceTest {
     public void injectFault_partition_marksNodePartitioned() {
         service.startSimulation(new StartSimulationCommand(2));
 
-        service.injectFault(new FaultInjectionCommand("node-1", "NETWORK_PARTITION", null));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.NETWORK_PARTITION, null));
 
         assertEquals("PARTITIONED", nodeState("node-1"));
     }
@@ -116,7 +117,7 @@ public class SimulationServiceTest {
     public void injectFault_latency_doesNotChangeState() {
         service.startSimulation(new StartSimulationCommand(2));
 
-        service.injectFault(new FaultInjectionCommand("node-1", "LATENCY", 200));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.LATENCY, 200));
 
         assertEquals("RELEASED", nodeState("node-1"));
     }
@@ -127,7 +128,7 @@ public class SimulationServiceTest {
         service.startSimulation(new StartSimulationCommand(2));
 
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
-                service.injectFault(new FaultInjectionCommand("node-1", "LATENCY", null)));
+                service.injectFault(new FaultInjectionCommand("node-1", FaultType.LATENCY, null)));
     }
 
     @Test
@@ -135,7 +136,7 @@ public class SimulationServiceTest {
     public void injectFault_byzantine_marksNodeByzantine() {
         service.startSimulation(new StartSimulationCommand(2));
 
-        service.injectFault(new FaultInjectionCommand("node-1", "BYZANTINE", null));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.BYZANTINE, null));
 
         assertEquals("BYZANTINE", nodeState("node-1"));
     }
@@ -145,19 +146,9 @@ public class SimulationServiceTest {
     public void injectFault_cascade_marksNodeCascade() {
         service.startSimulation(new StartSimulationCommand(2));
 
-        service.injectFault(new FaultInjectionCommand("node-1", "CASCADE", null));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.CASCADE, null));
 
         assertEquals("CASCADE", nodeState("node-1"));
-    }
-
-    @Test
-    @DisplayName("injectFault unknown type defaults to CRASHED")
-    public void injectFault_unknownType_defaultsToCrashed() {
-        service.startSimulation(new StartSimulationCommand(2));
-
-        service.injectFault(new FaultInjectionCommand("node-1", "UNKNOWN_FAULT", null));
-
-        assertEquals("CRASHED", nodeState("node-1"));
     }
 
     @Test
@@ -166,14 +157,14 @@ public class SimulationServiceTest {
         service.startSimulation(new StartSimulationCommand(2));
 
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
-                service.injectFault(new FaultInjectionCommand("node-99", "CRASH", null)));
+                service.injectFault(new FaultInjectionCommand("node-99", FaultType.CRASH, null)));
     }
 
     @Test
     @DisplayName("recoverNode restores RELEASED state")
     public void recoverNode_restoresReleasedState() {
         service.startSimulation(new StartSimulationCommand(2));
-        service.injectFault(new FaultInjectionCommand("node-1", "CRASH", null));
+        service.injectFault(new FaultInjectionCommand("node-1", FaultType.CRASH, null));
 
         service.recoverNode("node-1");
 

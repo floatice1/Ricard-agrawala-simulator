@@ -225,16 +225,16 @@ public class AuthApplicationServiceTest {
     }
 
     @Test
-    @DisplayName("verifyEmail throws IllegalArgumentException when token is blank")
-    public void verifyEmail_throwsIllegalArgument_whenTokenBlank() {
-        assertThrows(IllegalArgumentException.class, () -> service.verifyEmail(""));
+    @DisplayName("verifyEmail throws UnauthorizedException when token is blank")
+    public void verifyEmail_throwsUnauthorized_whenTokenBlank() {
+        assertThrows(UnauthorizedException.class, () -> service.verifyEmail(""));
     }
 
     @Test
-    @DisplayName("verifyEmail throws IllegalArgumentException when token not found")
-    public void verifyEmail_throwsIllegalArgument_whenTokenNotFound() {
+    @DisplayName("verifyEmail throws UnauthorizedException when token not found")
+    public void verifyEmail_throwsUnauthorized_whenTokenNotFound() {
         when(userCredentialsRepository.findByVerificationToken("bad-token")).thenReturn(Optional.empty());
-        assertThrows(IllegalArgumentException.class, () -> service.verifyEmail("bad-token"));
+        assertThrows(UnauthorizedException.class, () -> service.verifyEmail("bad-token"));
     }
 
     // ── refresh ─────────────────────────────────────────────────────────────
@@ -242,8 +242,10 @@ public class AuthApplicationServiceTest {
     @Test
     @DisplayName("refresh returns new access token for valid refresh token")
     public void refresh_returnsNewToken() {
+        when(jwtService.validateRefreshToken("REFRESH_TOK")).thenReturn(true);
         when(jwtService.extractUserId("REFRESH_TOK")).thenReturn("alice");
-        when(jwtService.generateToken("alice")).thenReturn("NEW_ACCESS");
+        when(jwtService.extractRole("REFRESH_TOK")).thenReturn("USER");
+        when(jwtService.generateAccessToken("alice", "USER")).thenReturn("NEW_ACCESS");
 
         final String token = service.refresh(new RefreshCommand("REFRESH_TOK"));
         assertEquals("NEW_ACCESS", token);
@@ -252,7 +254,7 @@ public class AuthApplicationServiceTest {
     @Test
     @DisplayName("refresh throws UnauthorizedException when refresh token is invalid")
     public void refresh_throwsUnauthorized_whenTokenInvalid() {
-        when(jwtService.extractUserId("BAD")).thenThrow(new RuntimeException("invalid"));
+        when(jwtService.validateRefreshToken("BAD")).thenReturn(false);
         assertThrows(UnauthorizedException.class, () -> service.refresh(new RefreshCommand("BAD")));
     }
 

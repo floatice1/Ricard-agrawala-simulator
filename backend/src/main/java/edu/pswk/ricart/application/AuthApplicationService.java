@@ -18,6 +18,7 @@ import edu.pswk.ricart.infrastructure.security.TotpService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -177,11 +178,14 @@ public class AuthApplicationService {
      */
     public void verifyEmail(final String token) {
         if (token == null || token.isBlank()) {
-            throw new IllegalArgumentException("Verification token must not be blank");
+            throw new UnauthorizedException("Verification token must not be blank");
         }
         final UserCredentials creds = userCredentialsRepository
                 .findByVerificationToken(token)
-                .orElseThrow(() -> new IllegalArgumentException("Invalid or expired verification token"));
+                .orElseThrow(() -> new UnauthorizedException("Invalid or expired verification token"));
+        if (creds.getCreatedAt().isBefore(Instant.now().minus(Duration.ofHours(24)))) {
+            throw new UnauthorizedException("Verification token has expired");
+        }
         creds.markEmailVerified();
         userCredentialsRepository.save(creds);
     }
@@ -193,12 +197,12 @@ public class AuthApplicationService {
      * @return new access token string
      */
     public String refresh(final RefreshCommand command) {
-        try {
-            final String userId = jwtService.extractUserId(command.refreshToken());
-            return jwtService.generateToken(userId);
-        } catch (final RuntimeException ex) {
+        if (!jwtService.validateRefreshToken(command.refreshToken())) {
             throw new UnauthorizedException("Invalid or expired refresh token");
         }
+        final String userId = jwtService.extractUserId(command.refreshToken());
+        final String role = jwtService.extractRole(command.refreshToken());
+        return jwtService.generateAccessToken(userId, role);
     }
 
     private void requireNonBlank(final String value, final String fieldName) {

@@ -5,7 +5,7 @@ const STORAGE_KEY = 'ricart_auth';
 
 const loadAuth = (): AuthState | null => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = sessionStorage.getItem(STORAGE_KEY);
     return raw ? (JSON.parse(raw) as AuthState) : null;
   } catch {
     return null;
@@ -24,12 +24,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [auth, setAuthState] = useState<AuthState | null>(loadAuth);
 
   const setAuth = (a: AuthState) => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(a));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(a));
     setAuthState(a);
   };
 
   const clearAuth = () => {
-    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
     setAuthState(null);
   };
 

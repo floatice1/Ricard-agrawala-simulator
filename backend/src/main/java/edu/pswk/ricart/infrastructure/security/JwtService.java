@@ -25,6 +25,7 @@ public class JwtService {
     private static final String ROLE_CLAIM = "role";
     private static final String TOKEN_TYPE_CLAIM = "typ";
     private static final String TOKEN_TYPE_TEMP = "TEMP";
+    private static final String TOKEN_TYPE_REFRESH = "REFRESH";
     private static final long TEMP_TOKEN_VALIDITY_SECONDS = 300L;
     private static final String DEFAULT_ROLE = "USER";
 
@@ -107,7 +108,7 @@ public class JwtService {
      * @return signed JWT string
      */
     public String generateRefreshToken(final String userId, final String role) {
-        return generateTokenInternal(userId, role, refreshTokenValiditySeconds, null);
+        return generateTokenInternal(userId, role, refreshTokenValiditySeconds, TOKEN_TYPE_REFRESH);
     }
 
     /**
@@ -152,8 +153,33 @@ public class JwtService {
         try {
             final Jws<Claims> jws = parse(token);
             final Claims claims = jws.getPayload();
+            final String typ = claims.get(TOKEN_TYPE_CLAIM, String.class);
+            if (TOKEN_TYPE_TEMP.equals(typ) || TOKEN_TYPE_REFRESH.equals(typ)) {
+                return false;
+            }
             final Date expiration = claims.getExpiration();
             return expiration == null || expiration.toInstant().isAfter(Instant.now());
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Validates that the given token is a valid, unexpired refresh token.
+     *
+     * @param token JWT string to validate
+     * @return {@code true} if token is a valid refresh token
+     */
+    public boolean validateRefreshToken(final String token) {
+        try {
+            final Jws<Claims> jws = parse(token);
+            final Claims claims = jws.getPayload();
+            final String typ = claims.get(TOKEN_TYPE_CLAIM, String.class);
+            if (!TOKEN_TYPE_REFRESH.equals(typ)) {
+                return false;
+            }
+            final Date expiration = claims.getExpiration();
+            return expiration != null && expiration.toInstant().isAfter(Instant.now());
         } catch (RuntimeException ex) {
             return false;
         }

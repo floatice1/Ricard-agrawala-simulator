@@ -10,6 +10,11 @@ export default defineConfig({
   preview: {
     port: 4173,
     strictPort: true
-  }
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['./src/test/setup.ts'],
+  },
 });
 

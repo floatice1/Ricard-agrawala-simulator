@@ -26,7 +26,6 @@ The implementation uses **Lamport logical clocks** for causally consistent reque
 | Apache Maven | 3.9+ |
 | Node.js | 20+ |
 | npm | 10+ |
-| Docker + Docker Compose | optional (SonarQube) |
 
 ---
 
@@ -144,8 +143,9 @@ Test classes:
 
 ## Static Code Analysis (SonarQube)
 
+Start a SonarQube instance (e.g. locally or via a hosted server), then run:
+
 ```bash
-docker-compose up -d sonarqube   # starts SonarQube on http://localhost:9000
 cd backend
 mvn sonar:sonar \
   -Dsonar.host.url=http://localhost:9000 \
