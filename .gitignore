@@ -7,3 +7,11 @@ node_modules/
 frontend/dist/
 docs/
 CLAUDE.md
+.claude/
+.cursor/
+.aider*
+.copilot/
+.codeium/
+.github/copilot*
+*.ai-context
+*.aidocs
