@@ -37,6 +37,8 @@ spring:
           starttls:
             enable: true
             required: true
+          ssl:
+            trust: ${MAIL_HOST:}
 
 logging:
   level:

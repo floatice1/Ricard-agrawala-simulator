@@ -32,7 +32,7 @@ public class SmtpMailService implements MailService {
 
     @Override
     public void sendVerificationEmail(final String toEmail, final String username, final String token) {
-        final String verifyUrl = frontendBaseUrl + "/?verifyToken=" + token;
+        final String verifyUrl = frontendBaseUrl + "/verify-email?verifyToken=" + token;
         try {
             final MimeMessage message = mailSender.createMimeMessage();
             final MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");

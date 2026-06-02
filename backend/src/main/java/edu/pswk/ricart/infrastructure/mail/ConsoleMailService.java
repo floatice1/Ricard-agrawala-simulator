@@ -25,7 +25,7 @@ public class ConsoleMailService implements MailService {
                 EMAIL VERIFICATION (console mode)
                 To:      {}
                 User:    {}
-                Link:    {}/?verifyToken={}
+                Link:    {}/verify-email?verifyToken={}
                 ==========================================
                 """, toEmail, username, frontendBaseUrl, token);
     }
