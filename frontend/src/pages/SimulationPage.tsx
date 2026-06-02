@@ -5,20 +5,16 @@ import { ControlPanel } from '../components/ControlPanel';
 import { LogPanel } from '../components/LogPanel';
 import { NodeGraph } from '../components/NodeGraph';
 import { Timeline } from '../components/Timeline';
+import { API_BASE_URL } from '../config';
 
-export type SimulationPageProps = {
-  apiBaseUrl: string;
-  onLogout: () => void;
-};
-
-export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLogout }) => {
-  const { auth } = useAuth();
+export const SimulationPage: React.FC = () => {
+  const { auth, clearAuth } = useAuth();
 
   const wsUrl = useMemo(() => {
-    const http = apiBaseUrl.replace(/^http/, 'ws');
+    const http = API_BASE_URL.replace(/^http/, 'ws');
     const token = auth?.accessToken ?? '';
     return `${http}/ws/simulation?token=${encodeURIComponent(token)}`;
-  }, [apiBaseUrl, auth?.accessToken]);
+  }, [auth?.accessToken]);
 
   useSimulationWebSocket({ wsUrl, enabled: Boolean(auth?.accessToken) });
 
@@ -62,15 +58,14 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLo
   };
 
   return (
-    <div className="bg-appBg font-ui text-slate-100" style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
-
+    <>
       {/* ── Navbar ─────────────────────────────────────────────────── */}
       <div className="shrink-0 border-b border-slate-700/60 bg-appSurface">
         <div className="mx-auto flex w-full max-w-[1400px] items-center justify-between px-6 py-3">
           <div className="flex items-baseline gap-3">
             <div className="text-lg font-semibold">Symulator Algorytmu Ricarta‑Agrawali</div>
             <div className="text-xs text-slate-400">
-              API: <span className="log-mono text-slate-200">{apiBaseUrl}</span>
+              API: <span className="log-mono text-slate-200">{API_BASE_URL}</span>
             </div>
           </div>
           <div className="flex items-center gap-3">
@@ -83,7 +78,7 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLo
             <button
               type="button"
               className="rounded-lg border border-slate-600/70 bg-slate-900/30 px-3 py-1.5 text-sm hover:border-slate-500"
-              onClick={onLogout}
+              onClick={clearAuth}
             >
               Logout
             </button>
@@ -161,7 +156,7 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLo
         >
           <div style={{ flexShrink: 0 }}>
             <ControlPanel
-              apiBaseUrl={apiBaseUrl}
+              apiBaseUrl={API_BASE_URL}
               accessToken={auth?.accessToken ?? ''}
               role={auth?.role ?? 'USER'}
             />
@@ -171,6 +166,6 @@ export const SimulationPage: React.FC<SimulationPageProps> = ({ apiBaseUrl, onLo
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };

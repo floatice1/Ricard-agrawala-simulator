@@ -1,12 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { authLogin, authRegister, authVerifyMfa } from '../api/apiClient';
 import { useAuth } from '../auth/useAuth';
+import { API_BASE_URL } from '../config';
 
-export type LoginPageProps = {
-  apiBaseUrl: string;
-};
-
-export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
+export const LoginPage: React.FC = () => {
   const { setAuth } = useAuth();
 
   const [mode, setMode] = useState<'LOGIN' | 'REGISTER' | 'REGISTER_SUCCESS'>('LOGIN');
@@ -42,7 +39,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
 
     if (step === 'PASSWORD') {
       try {
-        const resp = await authLogin(apiBaseUrl, { username, password });
+        const resp = await authLogin(API_BASE_URL, { username, password });
         if (!resp.requiresMfa) {
           throw new Error('MFA not required response is not supported');
         }
@@ -60,7 +57,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
         setError('Invalid TOTP code');
         return;
       }
-      const resp = await authVerifyMfa(apiBaseUrl, { tempToken, totpCode: code });
+      const resp = await authVerifyMfa(API_BASE_URL, { tempToken, totpCode: code });
       setAuth({
         userId: resp.userId,
         role: resp.role,
@@ -77,7 +74,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
     setRegError('');
     setRegLoading(true);
     try {
-      const resp = await authRegister(apiBaseUrl, {
+      const resp = await authRegister(API_BASE_URL, {
         username: regUsername,
         password: regPassword,
         email: regEmail.trim() || undefined,
@@ -101,14 +98,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
   };
 
   return (
-    <div className="min-h-full bg-appBg text-slate-100 font-ui">
-      <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center p-6">
+    <div className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center p-6">
         <div className="surface rounded-2xl border border-slate-700/60 p-6 shadow-xl">
           <div className="mb-6">
             <div className="text-sm text-slate-400">Symulator</div>
             <div className="text-2xl font-semibold">Algorytm Ricarta-Agrawali</div>
             <div className="mt-2 text-sm text-slate-400">
-              Backend: <span className="log-mono text-slate-200">{apiBaseUrl}</span>
+              Backend: <span className="log-mono text-slate-200">{API_BASE_URL}</span>
             </div>
           </div>
 
@@ -287,7 +283,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ apiBaseUrl }) => {
         <div className="mt-4 text-center text-xs text-slate-500">
           Logowanie działa przez backend: `/api/auth/login` → `/api/auth/verify-mfa`.
         </div>
-      </div>
     </div>
   );
 };
