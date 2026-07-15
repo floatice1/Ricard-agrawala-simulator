@@ -1,27 +1,27 @@
-# Symulator wzajemnego wykluczania Ricarta-Agrawali
+# Ricart–Agrawala Mutual Exclusion Simulator
 
-Edukacyjny symulator algorytmu wzajemnego wykluczania **Ricarta-Agrawali** w systemach rozproszonych. Niezależne węzły koordynują dostęp do wspólnej sekcji krytycznej, wymieniając komunikaty REQUEST i REPLY przez prawdziwe połączenia gRPC/TCP. Graficzny interfejs w czasie rzeczywistym umożliwia monitorowanie, sterowanie oraz wstrzykiwanie błędów.
-
----
-
-## Algorytm
-
-Algorytm **Ricarta-Agrawali** (1981) rozwiązuje problem wzajemnego wykluczania w systemie rozproszonym bez centralnego koordynatora:
-
-1. Węzeł chcący wejść do sekcji krytycznej rozgłasza oznakowane czasem żądanie REQUEST do wszystkich pozostałych węzłów.
-2. Węzeł, który nie przebywa w sekcji krytycznej i nie ma oczekującego żądania o niższym znaczniku czasu Lamporta, odpowiada natychmiast komunikatem REPLY.
-3. W przeciwnym razie odkłada odpowiedź do czasu opuszczenia sekcji krytycznej.
-4. Węzeł wchodzi do sekcji krytycznej dopiero po zebraniu odpowiedzi REPLY od wszystkich pozostałych węzłów.
-5. Po wyjściu z sekcji krytycznej wysyła odłożone odpowiedzi do wszystkich oczekujących węzłów.
-
-Implementacja korzysta z **zegarów logicznych Lamporta** do przyczynowo spójnego porządkowania żądań oraz z **gRPC po TCP loopback** jako prawdziwego kanału komunikacji między węzłami.
+An educational simulator of the **Ricart–Agrawala** mutual exclusion algorithm for distributed systems. Independent nodes coordinate access to a shared critical section by exchanging REQUEST and REPLY messages over real gRPC/TCP connections. A real-time graphical interface allows monitoring, control, and fault injection.
 
 ---
 
-## Wymagania
+## Algorithm
 
-| Narzędzie | Wersja |
-|-----------|--------|
+The **Ricart–Agrawala** algorithm (1981) solves the mutual exclusion problem in a distributed system without a central coordinator:
+
+1. A node wanting to enter the critical section broadcasts a timestamped REQUEST to all other nodes.
+2. A node that is not in the critical section and has no pending request with a lower Lamport timestamp replies immediately with a REPLY message.
+3. Otherwise, it defers its reply until it leaves the critical section.
+4. A node enters the critical section only after collecting REPLY messages from all other nodes.
+5. After leaving the critical section, it sends out any deferred replies to all waiting nodes.
+
+The implementation uses **Lamport logical clocks** for causally consistent request ordering and **gRPC over TCP loopback** as a genuine communication channel between nodes.
+
+---
+
+## Requirements
+
+| Tool | Version |
+|------|---------|
 | Java JDK | 21+ |
 | Apache Maven | 3.9+ |
 | Node.js | 20+ |
@@ -29,128 +29,128 @@ Implementacja korzysta z **zegarów logicznych Lamporta** do przyczynowo spójne
 
 ---
 
-## Szybki start
+## Quick start
 
-### 1. Skonfiguruj zmienne środowiskowe
+### 1. Configure environment variables
 
-Skopiuj plik przykładowy i uzupełnij wartości:
+Copy the example file and fill in the values:
 
 ```bash
 cp .env.example .env
-# Edytuj .env — zastąp JWT_SECRET i TOTP_AES_KEY bezpiecznymi losowymi wartościami
+# Edit .env — replace JWT_SECRET and TOTP_AES_KEY with secure random values
 ```
 
-### 2. Uruchom backend
+### 2. Run the backend
 
 ```bash
 cd backend
-export $(cat ../.env | xargs)   # załaduj zmienne do powłoki
-mvn spring-boot:run              # serwer startuje na http://localhost:8080
+export $(cat ../.env | xargs)   # load the variables into the shell
+mvn spring-boot:run              # server starts on http://localhost:8080
 ```
 
-Serwery gRPC dla każdego symulowanego węzła uruchamiają się automatycznie na portach **9001–9006** po rozpoczęciu symulacji.
+gRPC servers for each simulated node start automatically on ports **9001–9006** once the simulation begins.
 
-### 3. Uruchom frontend
+### 3. Run the frontend
 
 ```bash
 cd frontend
 npm install
-npm run dev    # serwer deweloperski na http://localhost:5173
+npm run dev    # dev server on http://localhost:5173
 ```
 
-Otwórz **http://localhost:5173** w przeglądarce.
+Open **http://localhost:5173** in your browser.
 
 ---
 
-## Obsługa symulatora
+## Using the simulator
 
-1. **Zarejestruj** konto (pierwszy użytkownik może wybrać rolę ADMIN).
-2. **Zaloguj się** — podaj dane, a następnie potwierdź kodem TOTP z aplikacji uwierzytelniającej.
-3. W **Panelu sterowania** wybierz liczbę węzłów (2–6) i kliknij **Start**.
-4. Kliknij **Żądaj** na dowolnym węźle, aby uruchomić protokół wzajemnego wykluczania.
-5. Obserwuj aktualizacje **Grafu węzłów** (kolory stanów), **Osi czasu** (diagram czasoprzestrzenny) oraz **Panelu logów** (strumień zdarzeń) w czasie rzeczywistym.
-6. Suwaki **Czas trwania SK** i **Limit czasu odpowiedzi** pozwalają spowalniać lub przyspieszać symulację.
+1. **Register** an account (the first user can choose the ADMIN role).
+2. **Log in** — enter your credentials, then confirm with a TOTP code from an authenticator app.
+3. In the **Control Panel**, choose the number of nodes (2–6) and click **Start**.
+4. Click **Request** on any node to trigger the mutual exclusion protocol.
+5. Watch real-time updates in the **Node Graph** (state colors), the **Timeline** (space-time diagram), and the **Log Panel** (event stream).
+6. The **CS Duration** and **Reply Timeout** sliders let you slow down or speed up the simulation.
 
-### Wstrzykiwanie błędów (tylko ADMIN)
+### Fault injection (ADMIN only)
 
-Wybierz węzeł i wskaż jeden z pięciu typów błędów:
+Select a node and choose one of five fault types:
 
-| Typ błędu | Działanie |
-|-----------|-----------|
-| `CRASH` | Węzeł przechodzi w stan `Crashed`; przestaje odpowiadać na REQUEST i ignoruje oczekujące REPLY |
-| `NETWORK_PARTITION` | Wszystkie wiadomości do/od węzła są cichо blokowane na poziomie infrastruktury |
-| `LATENCY` | Do każdej wiadomości wychodzącej dodawane jest skonfigurowane opóźnienie (ms) |
-| `BYZANTINE` | Węzeł wysyła celowo błędne lub sprzeczne odpowiedzi REPLY (fałszywe znaczniki Lamporta) |
-| `CASCADE` | Sekwencja kilku błędów wstrzykiwanych kolejno; demonstruje propagację awarii |
+| Fault type | Behavior |
+|------------|----------|
+| `CRASH` | The node transitions to `Crashed` state; stops responding to REQUESTs and ignores pending REPLYs |
+| `NETWORK_PARTITION` | All messages to/from the node are silently dropped at the infrastructure level |
+| `LATENCY` | A configured delay (ms) is added to every outgoing message |
+| `BYZANTINE` | The node deliberately sends incorrect or contradictory REPLY messages (falsified Lamport timestamps) |
+| `CASCADE` | A sequence of several faults injected in succession, demonstrating failure propagation |
 
-Każdy błąd posiada dedykowany mechanizm odtwarzania dostępny z panelu sterowania lub przez API.
+Each fault type has a dedicated recovery mechanism, accessible from the control panel or via the API.
 
 ---
 
-## Architektura
+## Architecture
 
 ```
 ricart-agrawala-simulator/
 ├── backend/        Spring Boot 3.3 — Java 21
 │   └── src/main/java/edu/pswk/ricart/
-│       ├── domain/         Niemutowalne typy i interfejsy portów (NodeTransport, SimulationEventPort …)
-│       ├── algorithm/      RicartAgrawalaService — jedna instancja na węzeł; czysta logika algorytmu
-│       ├── application/    SimulationService, AuthApplicationService, DTO
-│       ├── infrastructure/ Transport gRPC, adapter WebSocket, warstwa trwałości, bezpieczeństwo
-│       ├── interfaces/     Kontrolery REST (cienkie adaptery HTTP)
+│       ├── domain/         Immutable types and port interfaces (NodeTransport, SimulationEventPort …)
+│       ├── algorithm/      RicartAgrawalaService — one instance per node; pure algorithm logic
+│       ├── application/    SimulationService, AuthApplicationService, DTOs
+│       ├── infrastructure/ gRPC transport, WebSocket adapter, persistence layer, security
+│       ├── interfaces/     REST controllers (thin HTTP adapters)
 │       ├── shared/         ApiResponse, GlobalExceptionHandler
 │       └── config/         SecurityConfig, WebSocketConfig, DataInitializer
 └── frontend/       React 18 + TypeScript — Vite + TailwindCSS
     └── src/
-        ├── auth/           AuthContext, hook useAuth
-        ├── simulation/     Typy, handler zdarzeń, hooki (WS, sterowanie, wstrzykiwanie błędów)
-        ├── store/          Zustand store (węzły, wiadomości, logi)
+        ├── auth/           AuthContext, useAuth hook
+        ├── simulation/     Types, event handler, hooks (WS, control, fault injection)
+        ├── store/          Zustand store (nodes, messages, logs)
         ├── components/     NodeGraph (ReactFlow), Timeline (SVG), ControlPanel, LogPanel
         └── pages/          LoginPage, SimulationPage
 ```
 
-Węzły komunikują się wyłącznie przez **gRPC/TCP** — każdy symulowany węzeł uruchamia własny serwer gRPC na dedykowanym porcie loopback (9001, 9002, …). Między węzłami nie ma współdzielonej pamięci.
+Nodes communicate exclusively via **gRPC/TCP** — each simulated node runs its own gRPC server on a dedicated loopback port (9001, 9002, …). There is no shared memory between nodes.
 
 ---
 
-## Bezpieczeństwo
+## Security
 
-| Funkcja | Implementacja |
-|---------|---------------|
-| Uwierzytelnianie | Bezstanowe JWT (JJWT 0.12.5) — token dostępu 15 min, token odświeżania 7 dni |
-| Weryfikacja e-mail | Link weryfikacyjny wysyłany przy rejestracji (SMTP/Brevo); bez weryfikacji konto pozostaje nieaktywne |
-| Uwierzytelnianie dwuskładnikowe | TOTP (RFC 6238) — provisioning QR, sekrety szyfrowane AES-GCM |
-| Przechowywanie haseł | BCrypt |
-| SQL injection | Tylko zapytania pochodne Spring Data JPA — bez surowego SQL |
+| Feature | Implementation |
+|---------|----------------|
+| Authentication | Stateless JWT (JJWT 0.12.5) — 15-min access token, 7-day refresh token |
+| Email verification | Verification link sent on registration (SMTP/Brevo); account stays inactive without verification |
+| Two-factor authentication | TOTP (RFC 6238) — QR provisioning, secrets encrypted with AES-GCM |
+| Password storage | BCrypt |
+| SQL injection | Only Spring Data JPA derived queries — no raw SQL |
 | XSS | Content-Security-Policy, X-Frame-Options: DENY, X-Content-Type-Options: nosniff |
-| CSRF | Wyłączone dla bezstanowych tras `/api/**`; trasy sesyjne zachowują ochronę CSRF |
-| CORS | Ograniczone do `http://localhost:5173` |
-| Sekrety | Ładowane z `.env` — nigdy nie trafiają do repozytorium |
+| CSRF | Disabled for stateless `/api/**` routes; session-based routes retain CSRF protection |
+| CORS | Restricted to `http://localhost:5173` |
+| Secrets | Loaded from `.env` — never committed to the repository |
 
 ---
 
-## Testy
+## Testing
 
 ```bash
 cd backend
-mvn test          # uruchamia testy jednostkowe
-mvn clean package # pełna budowa wraz z testami
+mvn test          # runs unit tests
+mvn clean package # full build including tests
 ```
 
-Klasy testowe:
+Test classes:
 
-- `RicartAgrawalaServiceTest` — niezmiennik wzajemnego wykluczania, porządek FIFO, obsługa awarii
-- `RequestQueueTest` — kolejność opróżniania FIFO, bezpieczeństwo wątkowe
-- `JwtServiceTest` — generowanie i walidacja tokenów
-- `TotpServiceTest` — szyfrowanie sekretu TOTP i weryfikacja kodów
+- `RicartAgrawalaServiceTest` — mutual exclusion invariant, FIFO ordering, fault handling
+- `RequestQueueTest` — FIFO drain order, thread safety
+- `JwtServiceTest` — token generation and validation
+- `TotpServiceTest` — TOTP secret encryption and code verification
 
-Pokrycie kodu testami jest mierzone przez JaCoCo (raport w `backend/target/site/jacoco/`).
+Code coverage is measured with JaCoCo (report at `backend/target/site/jacoco/`).
 
 ---
 
-## Analiza statyczna (SonarQube)
+## Static analysis (SonarQube)
 
-Uruchom instancję SonarQube (lokalnie lub na serwerze), a następnie:
+Start a SonarQube instance (locally or on a server), then:
 
 ```bash
 cd backend
@@ -159,27 +159,27 @@ mvn sonar:sonar \
   -Dsonar.login=<token>
 ```
 
-Token generuje się w SonarQube: **My Account → Security → Generate Token**.
+Generate the token in SonarQube: **My Account → Security → Generate Token**.
 
 ---
 
-## Zmienne środowiskowe
+## Environment variables
 
-| Zmienna | Opis |
-|---------|------|
-| `JWT_SECRET` | Klucz podpisujący HMAC-SHA256 — minimum 32 znaki |
-| `TOTP_AES_KEY` | Klucz AES 256-bit zakodowany w Base64 do szyfrowania sekretów TOTP |
-| `ADMIN_USERNAME` | Nazwa użytkownika konta administratora tworzonego przy starcie |
-| `ADMIN_PASSWORD` | Hasło konta administratora |
-| `ADMIN_TOTP_SECRET` | Sekret TOTP konta administratora (Base32) |
-| `APP_CORS_ALLOWED_ORIGIN` | Dozwolone źródło CORS backendu (domyślnie `http://localhost:5173`) |
-| `APP_FRONTEND_BASE_URL` | Bazowy adres frontendu używany w linkach weryfikacyjnych |
-| `VITE_API_BASE_URL` | Bazowy adres API backendu dla frontendu |
-| `SONAR_TOKEN` | Token uwierzytelniający do SonarQube |
-| `MAIL_HOST` | Host SMTP do wysyłania e-maili weryfikacyjnych |
-| `MAIL_PORT` | Port SMTP (domyślnie 587) |
-| `MAIL_USERNAME` | Login SMTP |
-| `MAIL_PASSWORD` | Hasło SMTP |
-| `MAIL_FROM` | Adres nadawcy e-maili |
+| Variable | Description |
+|----------|--------------|
+| `JWT_SECRET` | HMAC-SHA256 signing key — minimum 32 characters |
+| `TOTP_AES_KEY` | Base64-encoded 256-bit AES key for encrypting TOTP secrets |
+| `ADMIN_USERNAME` | Username of the admin account created at startup |
+| `ADMIN_PASSWORD` | Admin account password |
+| `ADMIN_TOTP_SECRET` | Admin account TOTP secret (Base32) |
+| `APP_CORS_ALLOWED_ORIGIN` | Allowed CORS origin for the backend (default `http://localhost:5173`) |
+| `APP_FRONTEND_BASE_URL` | Frontend base URL used in verification links |
+| `VITE_API_BASE_URL` | Backend API base URL for the frontend |
+| `SONAR_TOKEN` | SonarQube authentication token |
+| `MAIL_HOST` | SMTP host for sending verification emails |
+| `MAIL_PORT` | SMTP port (default 587) |
+| `MAIL_USERNAME` | SMTP login |
+| `MAIL_PASSWORD` | SMTP password |
+| `MAIL_FROM` | Sender email address |
 
-Szczegółowy format i przykładowe wartości — patrz `.env.example`.
+For the exact format and example values, see `.env.example`.
